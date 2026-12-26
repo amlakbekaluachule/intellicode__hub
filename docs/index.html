@@ -1,175 +1,228 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Intellicode Hub — Live Code Intelligence Playground</title>
-<meta name="description" content="Paste code and watch Intellicode Hub analyse complexity, map its call graph, flag code smells, and explain it — live in your browser." />
+<title>Intellicode Hub — Code intelligence, in the editor</title>
+<meta name="description" content="Intellicode Hub analyses complexity, maps call graphs, and flags code smells live — inside a faithful VS Code workbench in your browser." />
 <link rel="stylesheet" href="style.css" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A7%A0%3C/text%3E%3C/svg%3E" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%230078d4' d='M23.5 2 10 12.5 5.6 9.2a1.6 1.6 0 0 0-2.6 1.3v11a1.6 1.6 0 0 0 2.6 1.3L10 19.5 23.5 30a1.7 1.7 0 0 0 2.7-1.4V3.4A1.7 1.7 0 0 0 23.5 2Z'/%3E%3C/svg%3E" />
 </head>
 <body>
-<div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
 
-<header class="topbar">
-  <a class="brand" href="#top"><span class="brand-mark">🧠</span> Intellicode <em>Hub</em></a>
-  <nav>
-    <a href="#playground">Playground</a>
-    <a href="#graph-section">Call graph</a>
-    <a href="#ai-section">AI panel</a>
-    <a href="#architecture">Architecture</a>
-    <a href="https://github.com/amlakbekaluachule/intellicode__hub">GitHub ↗</a>
-  </nav>
-  <div class="backend-box">
-    <span id="backend-status" class="pill pill-local" title="Analysis engine status">● demo engine</span>
-    <button id="backend-toggle" class="ghost-btn" type="button">Connect backend</button>
+<header class="sitebar">
+  <div class="sitebar-inner">
+    <a class="sitebar-brand" href="#top">Intellicode Hub</a>
+    <nav class="sitebar-nav" aria-label="Site">
+      <a href="#workbench">Workbench</a>
+      <a href="#features">Features</a>
+      <a href="#architecture">Architecture</a>
+      <a href="https://github.com/amlakbekaluachule/intellicode__hub">GitHub</a>
+    </nav>
+    <a class="sitebar-cta" href="#workbench">Open the demo</a>
   </div>
 </header>
 
-<div id="backend-panel" class="backend-panel" hidden>
-  <label>API base URL
-    <input id="api-base" type="url" placeholder="https://intellicode-hub-api.onrender.com" autocomplete="off" />
-  </label>
-  <label>JWT (optional, for /ai endpoints — kept in memory only)
-    <input id="api-token" type="password" placeholder="Bearer token from login" autocomplete="off" />
-  </label>
-  <button id="api-connect" class="primary-btn" type="button">Test connection</button>
-  <span id="api-result" class="api-result"></span>
-  <p class="hint">No backend? Everything below still works: the demo ships a local analysis
-  engine that mirrors the API's fallback logic. Connect a deployed backend
-  (see <code>render.yaml</code>) and the AI panel will call it, falling back locally on any error.</p>
-</div>
-
 <main id="top">
   <section class="hero">
-    <h1>Code intelligence,<br /><span class="grad">live in your browser.</span></h1>
-    <p>Paste JavaScript or Python. Intellicode Hub measures complexity, maps the call graph,
-       flags smells line-by-line, scores maintainability, and explains the code — as you type.</p>
-    <div class="hero-stats" id="hero-stats"></div>
+    <p class="hero-eyebrow">Intellicode Hub</p>
+    <h1>Code intelligence.<br />Right where you write it.</h1>
+    <p class="hero-sub">Complexity, call graphs, diagnostics and AI assistance — analysed live
+      as you type, inside the editor you already know. No install. This page <em>is</em> the product.</p>
+    <p class="hero-links">
+      <a href="#workbench">Try the workbench&nbsp;›</a>
+      <a href="https://github.com/amlakbekaluachule/intellicode__hub">View source&nbsp;›</a>
+    </p>
+    <div class="hero-stats" id="hero-stats" aria-live="polite"></div>
   </section>
 
-  <section id="playground" class="playground">
-    <div class="editor-card card">
-      <div class="card-head">
-        <div class="samples" id="samples" role="tablist" aria-label="Sample projects"></div>
-        <div class="editor-tools">
-          <label class="lang-label">Language
-            <select id="language">
-              <option value="auto">Auto-detect</option>
-              <option value="javascript">JavaScript</option>
-              <option value="python">Python</option>
-            </select>
-          </label>
-          <button id="format-btn" class="ghost-btn" type="button" title="Trim trailing whitespace and normalise indentation">Tidy</button>
-          <button id="copy-btn" class="ghost-btn" type="button">Copy code</button>
+  <section class="stage" id="workbench">
+    <div class="window" id="window" aria-label="Intellicode Hub workbench">
+
+      <div class="titlebar">
+        <div class="traffic" role="group" aria-label="Window controls">
+          <button class="dot dot-close" id="win-close" type="button" title="Close window" aria-label="Close window"><span>×</span></button>
+          <button class="dot dot-min" id="win-min" type="button" title="Minimize" aria-label="Minimize"><span>−</span></button>
+          <button class="dot dot-max" id="win-max" type="button" title="Maximize" aria-label="Maximize"><span>+</span></button>
+        </div>
+        <div class="titlebar-menus" role="menubar">
+          <button type="button" data-menu="file">File</button>
+          <button type="button" data-menu="edit">Edit</button>
+          <button type="button" data-menu="view">View</button>
+          <button type="button" data-menu="go">Go</button>
+          <button type="button" data-menu="run">Run</button>
+          <button type="button" data-menu="terminal">Terminal</button>
+          <button type="button" data-menu="help">Help</button>
+        </div>
+        <button class="titlebar-search" id="title-search" type="button" title="Search files and commands (Ctrl+K)">
+          <span class="ts-icon" data-icon="search"></span><span id="title-search-text">intellicode-hub</span>
+        </button>
+        <div class="titlebar-actions">
+          <button type="button" id="layout-sidebar" title="Toggle Primary Side Bar (Ctrl+B)" data-icon="layout-sidebar"></button>
+          <button type="button" id="layout-panel" title="Toggle Panel (Ctrl+J)" data-icon="layout-panel"></button>
+          <button type="button" id="layout-chat" title="Toggle Chat (Ctrl+Alt+I)" data-icon="sparkle"></button>
+          <button type="button" id="layout-customize" title="Customize Layout" data-icon="layout"></button>
         </div>
       </div>
-      <div class="editor-wrap">
-        <div class="gutter" id="gutter" aria-hidden="true"></div>
-        <div class="code-stack">
-          <pre class="highlight" aria-hidden="true"><code id="highlight-code"></code></pre>
-          <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off"
-            aria-label="Code editor — analysis updates as you type"></textarea>
+      <div class="menu-pop" id="menu-pop" hidden role="menu"></div>
+
+      <div class="workbench" id="workbench-body">
+        <nav class="activitybar" aria-label="Activity Bar">
+          <div class="activity-top" id="activity-top"></div>
+          <div class="activity-bottom">
+            <button type="button" id="account-btn" title="Accounts" data-icon="account"></button>
+            <button type="button" id="settings-btn" title="Manage" data-icon="gear"></button>
+          </div>
+        </nav>
+
+        <aside class="sidebar" id="sidebar" aria-label="Primary Side Bar">
+          <div class="sidebar-head">
+            <span id="sidebar-title">EXPLORER</span>
+            <span class="sidebar-actions" id="sidebar-actions"></span>
+          </div>
+          <div class="sidebar-body" id="sidebar-body"></div>
+        </aside>
+        <div class="sash sash-v" id="sash-sidebar" title="Drag to resize"></div>
+
+        <div class="editor-area" id="editor-area">
+          <div class="tabs-row">
+            <div class="tabs" id="tabs" role="tablist" aria-label="Open editors"></div>
+            <div class="editor-actions">
+              <button type="button" id="split-btn" title="Split Editor Right (Ctrl+\)" data-icon="split"></button>
+              <button type="button" id="more-btn" title="More Actions…" data-icon="ellipsis"></button>
+            </div>
+          </div>
+          <div class="breadcrumbs" id="breadcrumbs"></div>
+
+          <div class="editor-split" id="editor-split">
+            <div class="editor-pane" id="editor-pane">
+              <div class="findbar" id="findbar" hidden>
+                <input id="find-input" type="text" placeholder="Find" aria-label="Find in file" />
+                <span id="find-count"></span>
+                <button type="button" id="find-prev" title="Previous match (Shift+Enter)">↑</button>
+                <button type="button" id="find-next" title="Next match (Enter)">↓</button>
+                <button type="button" id="find-close" title="Close (Esc)">×</button>
+              </div>
+              <div class="editor-scroll" id="editor-scroll">
+                <div class="gutter" id="gutter" aria-hidden="true"></div>
+                <div class="code-wrap" id="code-wrap">
+                  <pre class="highlight" aria-hidden="true"><code id="highlight-code"></code></pre>
+                  <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off"
+                    aria-label="Code editor" wrap="off"></textarea>
+                </div>
+                <canvas class="minimap" id="minimap" width="96" title="Minimap — click to jump"></canvas>
+              </div>
+            </div>
+            <div class="editor-pane split-pane" id="split-pane" hidden>
+              <div class="split-head"><span id="split-title"></span>
+                <button type="button" id="split-close" title="Close split">×</button></div>
+              <pre class="split-code"><code id="split-code"></code></pre>
+            </div>
+          </div>
+
+          <div class="sash sash-h" id="sash-panel" title="Drag to resize panel"></div>
+          <section class="panel" id="panel" aria-label="Panel">
+            <div class="panel-head">
+              <div class="panel-tabs" id="panel-tabs" role="tablist"></div>
+              <div class="panel-actions">
+                <button type="button" id="panel-clear" title="Clear" data-icon="clear-all"></button>
+                <button type="button" id="panel-max" title="Maximize Panel Size" data-icon="chevron-up"></button>
+                <button type="button" id="panel-close" title="Close Panel" data-icon="close"></button>
+              </div>
+            </div>
+            <div class="panel-body" id="panel-body"></div>
+          </section>
         </div>
+
+        <div class="sash sash-v" id="sash-chat" title="Drag to resize chat" hidden></div>
+        <aside class="chatbar" id="chatbar" aria-label="Chat" hidden>
+          <div class="sidebar-head">
+            <span>CHAT</span>
+            <span class="sidebar-actions">
+              <button type="button" id="chat-new" title="New Chat" data-icon="add"></button>
+              <button type="button" id="chat-close" title="Close Chat" data-icon="close"></button>
+            </span>
+          </div>
+          <div class="chat-messages" id="chat-messages"></div>
+          <div class="chat-actions">
+            <button type="button" data-ai="explain">Explain</button>
+            <button type="button" data-ai="refactor">Refactor plan</button>
+            <button type="button" data-ai="tests">Write tests</button>
+            <button type="button" data-ai="complete">Complete</button>
+          </div>
+          <div class="chat-input-row">
+            <textarea id="chat-input" rows="2" placeholder="Ask about this code…  (Enter to send)"></textarea>
+            <button type="button" id="chat-send" title="Send" data-icon="send"></button>
+          </div>
+          <p class="chat-note" id="chat-note">Local analysis engine · no code leaves your browser</p>
+        </aside>
       </div>
-      <div class="editor-foot">
-        <span id="cursor-pos">Ln 1, Col 1</span>
-        <span id="detected-lang"></span>
-        <span class="spacer"></span>
-        <span class="kbd-hint"><kbd>Tab</kbd> indent · analysis is live</span>
+
+      <footer class="statusbar" id="statusbar"></footer>
+
+      <div class="window-closed" id="window-closed" hidden>
+        <p class="wc-title">Intellicode Hub</p>
+        <p class="wc-sub">The workbench is closed. Your files and analysis are exactly as you left them.</p>
+        <button type="button" id="window-reopen" class="wc-btn">Reopen workbench</button>
       </div>
     </div>
-
-    <aside class="side">
-      <div class="card gauges-card">
-        <h2>Health dashboard</h2>
-        <div class="gauges" id="gauges"></div>
-        <div class="whatif">
-          <label><input type="checkbox" id="whatif-split" /> What if I split long functions?</label>
-          <label><input type="checkbox" id="whatif-nesting" /> What if I flatten deep nesting?</label>
-          <p id="whatif-note" class="hint"></p>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>Metrics</h2>
-        <dl class="metrics" id="metrics"></dl>
-        <h3>Function complexity</h3>
-        <div id="complexity-chart" class="chart"></div>
-      </div>
-    </aside>
+    <p class="stage-caption">A working replica — every button, tab and dot does something.
+      Press <kbd>Ctrl</kbd>+<kbd>K</kbd> for the command palette, <kbd>Ctrl</kbd>+<kbd>`</kbd> for the terminal.</p>
   </section>
 
-  <section class="lower-grid">
-    <div class="card" id="graph-section">
-      <h2>Call &amp; dependency graph</h2>
-      <p class="hint">Nodes are functions (sized by complexity, coloured by risk) and imports.
-         Arrows mean “calls”. Click a node to jump to its definition.</p>
-      <div id="graph" class="graph"></div>
-      <div class="legend">
-        <span><i class="dot ok"></i> healthy</span>
-        <span><i class="dot warn"></i> watch</span>
-        <span><i class="dot bad"></i> risky</span>
-        <span><i class="dot dep"></i> import</span>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Code smells <span id="smell-count" class="count-badge"></span></h2>
-      <ul id="smells" class="smells"></ul>
-    </div>
-  </section>
-
-  <section class="lower-grid" id="ai-section">
-    <div class="card ai-card">
-      <h2>AI panel <span class="pill pill-local" id="ai-mode">demo mode · local engine</span></h2>
-      <div class="ai-actions">
-        <button class="primary-btn" data-ai="explain" type="button">Explain this code</button>
-        <button class="ghost-btn" data-ai="complete" type="button">Suggest completion</button>
-        <button class="ghost-btn" data-ai="refactor" type="button">Refactor plan</button>
-        <button class="ghost-btn" data-ai="tests" type="button">Generate test ideas</button>
-      </div>
-      <div id="ai-output" class="ai-output" aria-live="polite">
-        <p class="hint">Pick an action. In demo mode a local heuristic engine answers from the
-        analysis above; connect a backend and the same panel calls the real <code>/ai/*</code> API.</p>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Analysis report</h2>
-      <p class="hint">Take the findings with you — the same shape the API returns for a project.</p>
-      <div class="ai-actions">
-        <button id="export-json" class="ghost-btn" type="button">Download JSON</button>
-        <button id="export-md" class="ghost-btn" type="button">Copy Markdown summary</button>
-      </div>
-      <pre id="report-preview" class="report-preview"></pre>
+  <section class="features" id="features">
+    <h2>Everything an editor should know<br />about your code.</h2>
+    <div class="feature-grid">
+      <article><h3>Live diagnostics</h3><p>Complexity, nesting, smells and security issues surface in Problems as you type — click any one to jump to the line.</p></article>
+      <article><h3>Call graph</h3><p>Functions and imports mapped as a graph, sized by complexity, coloured by risk. Click a node to open its definition.</p></article>
+      <article><h3>Health metrics</h3><p>Maintainability, simplicity and risk scores with what-if refactor simulation — see the payoff before you touch the code.</p></article>
+      <article><h3>Chat, in context</h3><p>Explain, refactor, complete and generate tests for the file — or just the selection — from the chat sidebar.</p></article>
+      <article><h3>Real backend, optional</h3><p>Point the workbench at a deployed Intellicode Hub API and AI actions call it live, with graceful local fallback.</p></article>
+      <article><h3>Scales horizontally</h3><p>Stateless JWT auth, pooled Postgres, tiered rate limits and a Render blueprint. The demo mirrors the production fallback logic.</p></article>
     </div>
   </section>
 
-  <section class="card architecture" id="architecture">
-    <h2>How the real thing scales</h2>
-    <div class="arch-grid">
-      <div><h3>Stateless API</h3><p>Express + JWT auth — no server sessions, so any instance can serve any
-        request. Add instances behind a load balancer; <code>TRUST_PROXY</code> keeps rate-limit IPs honest.</p></div>
-      <div><h3>PostgreSQL, pooled</h3><p><code>pg</code> pool sized by <code>DB_POOL_MAX</code>, statement timeouts,
-        indexes on the hot listing paths, PgBouncer when instance count grows. In-memory store only for zero-setup local dev.</p></div>
-      <div><h3>Hardened by default</h3><p>Security headers, request IDs + structured logs, tiered rate limits
-        (global / auth / AI), body-size caps, graceful SIGTERM shutdown that drains in-flight requests.</p></div>
-      <div><h3>AI provider abstraction</h3><p>OpenAI when a key is configured, deterministic local fallback otherwise —
-        the editor never hard-fails because a provider is down or unconfigured.</p></div>
-      <div><h3>Bounded responses</h3><p>Project listings are paginated with totals; the public feed is CDN-cacheable
-        (<code>Cache-Control</code> + stale-while-revalidate).</p></div>
-      <div><h3>One-click deploy</h3><p><code>render.yaml</code> provisions the API + managed Postgres;
-        this demo deploys free on GitHub Pages from <code>docs/</code>. Details in <a href="SCALING.md">SCALING.md</a>.</p></div>
-    </div>
+  <section class="architecture" id="architecture">
+    <h2>Built like a product.<br />Documented like one, too.</h2>
+    <p>React + Vite frontend, Express API, PostgreSQL with an in-memory fallback for zero-setup
+      local runs, Google OAuth, and an AI provider abstraction. Read the
+      <a href="https://github.com/amlakbekaluachule/intellicode__hub/blob/main/docs/SCALING.md">scaling notes</a>
+      or the <a href="https://github.com/amlakbekaluachule/intellicode__hub">source on GitHub</a>.</p>
+    <p class="arch-links">
+      <a href="#workbench">Open the workbench&nbsp;›</a>
+      <a href="https://github.com/amlakbekaluachule/intellicode__hub/stargazers">Star on GitHub&nbsp;›</a>
+    </p>
   </section>
 </main>
 
-<footer>
-  <p>Built by <a href="https://github.com/amlakbekaluachule">Amlakbekalu Achule</a> · Columbia University ·
-     <a href="https://github.com/amlakbekaluachule/intellicode__hub">Source on GitHub</a></p>
-  <p class="hint">Demo analysis runs entirely in your browser; your code is never uploaded unless you connect a backend and use the AI panel.</p>
+<footer class="sitefoot">
+  <p>Intellicode Hub — a live demo. Analysis runs locally in your browser; connect a backend for full model responses.</p>
+  <p><a href="https://github.com/amlakbekaluachule/intellicode__hub">GitHub</a> · <a href="#top">Back to top</a></p>
 </footer>
+
+<div class="palette-backdrop" id="palette-backdrop" hidden>
+  <div class="palette" role="dialog" aria-label="Command Palette">
+    <input id="palette-input" type="text" placeholder="Type a command or file name…" autocomplete="off" />
+    <div class="palette-list" id="palette-list" role="listbox"></div>
+  </div>
+</div>
+
+<div class="notifications" id="notifications" aria-live="polite"></div>
+
+<div class="dialog-backdrop" id="dialog-backdrop" hidden>
+  <div class="dialog" role="dialog" aria-label="Connect backend">
+    <h3>Connect a live backend</h3>
+    <p>Deploy the API from <code>render.yaml</code>, paste its URL, and AI actions will call it.
+       Everything else keeps working locally either way.</p>
+    <label>API base URL<input id="api-base" type="url" placeholder="https://intellicode-hub-api.onrender.com" autocomplete="off" /></label>
+    <label>JWT (optional, memory only)<input id="api-token" type="password" autocomplete="off" /></label>
+    <p class="dialog-result" id="api-result"></p>
+    <div class="dialog-buttons">
+      <button type="button" id="dialog-cancel">Cancel</button>
+      <button type="button" id="dialog-connect" class="primary">Test connection</button>
+    </div>
+  </div>
+</div>
 
 <script src="app.js"></script>
 </body>
