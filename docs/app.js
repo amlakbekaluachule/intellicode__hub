@@ -1,15 +1,62 @@
 "use strict";
-/* Intellicode Hub — live demo engine.
-   Everything runs locally in the browser: a small static-analysis engine
-   (complexity, nesting, call graph, smells) mirroring the backend's local
-   fallback, plus an optional connection to a deployed API for /ai/*. */
+/* Intellicode Hub — VS Code workbench replica + live code-intelligence engine.
+   Static, no build step. Analysis runs locally (mirrors the backend's local
+   fallback); an optional deployed API can be connected for /ai/* actions.
+   Accounts are a local demo store in localStorage — no data leaves the browser. */
 
-const SAMPLES = [
-  {
-    id: "graph",
-    label: "🕸️ Graph engine (JS)",
-    language: "javascript",
-    code: `import { MinHeap } from "./heap.js";
+const $ = (id) => document.getElementById(id);
+const escapeHtml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const clamp = (v) => Math.max(0, Math.min(100, Math.round(v)));
+
+/* ───────────────────────── icons (codicon-style) ───────────────────────── */
+const ICON_PATHS = {
+  files: '<path d="M7 3h7l4 4v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v4h4"/><path d="M3 7v13a1 1 0 0 0 1 1h1"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
+  "source-control": '<circle cx="6" cy="5" r="2.4"/><circle cx="6" cy="19" r="2.4"/><circle cx="18" cy="7" r="2.4"/><path d="M6 7.4v9.2M18 9.4c0 5-6 3.4-9.4 6"/>',
+  "run-debug": '<path d="M6 4.5v15l13-7.5Z"/><path d="M17.5 15.5a4 4 0 1 0 4 4"/>',
+  extensions: '<path d="M9 3h6v6H9zM3 9h6v6H3zM15 9h6v6h-6zM9 15h6v6H9z"/>',
+  graph: '<circle cx="6" cy="6" r="2.6"/><circle cx="18" cy="8" r="2.6"/><circle cx="11" cy="18" r="2.6"/><path d="m8.3 7 7 .7M7.3 8.4l2.4 7M16.4 10.2l-3.8 5.6"/>',
+  account: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5"/>',
+  gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>',
+  split: '<rect x="3.5" y="4.5" width="17" height="15" rx="1"/><path d="M12 4.5v15"/>',
+  ellipsis: '<circle class="fill" cx="5" cy="12" r="1.6"/><circle class="fill" cx="12" cy="12" r="1.6"/><circle class="fill" cx="19" cy="12" r="1.6"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  add: '<path d="M12 5v14M5 12h14"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 3.8v4h-4"/>',
+  collapse: '<path d="m8 5 7 7-7 7M3 5l7 7-7 7"/>',
+  "chevron-down": '<path d="m6 9.5 6 6 6-6"/>',
+  "chevron-up": '<path d="m6 14.5 6-6 6 6"/>',
+  "chevron-right": '<path d="m9.5 6 6 6-6 6"/>',
+  "clear-all": '<path d="M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/>',
+  send: '<path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8Z"/>',
+  sparkle: '<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4Z"/><path d="M19 15.5l.8 2.2 2.2.8-2.2.8L19 21.5l-.8-2.2-2.2-.8 2.2-.8Z"/>',
+  layout: '<rect x="3.5" y="4.5" width="17" height="15" rx="1"/><path d="M8.5 4.5v15M3.5 15h17"/>',
+  "layout-sidebar": '<rect x="3.5" y="4.5" width="17" height="15" rx="1"/><path d="M9 4.5v15"/>',
+  "layout-panel": '<rect x="3.5" y="4.5" width="17" height="15" rx="1"/><path d="M3.5 15h17"/>',
+  error: '<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>',
+  warning: '<path d="M12 4 21 20H3Z"/><path d="M12 10v4.5"/><circle class="fill" cx="12" cy="17.2" r=".9"/>',
+  info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle class="fill" cx="12" cy="8" r=".9"/>',
+  check: '<path d="m4.5 12.5 5 5 10-11"/>',
+  branch: '<circle cx="6" cy="5" r="2.4"/><circle cx="6" cy="19" r="2.4"/><circle cx="18" cy="7" r="2.4"/><path d="M6 7.4v9.2M18 9.4c0 5-6 3.4-9.4 6"/>',
+  sync: '<path d="M20 12a8 8 0 0 1-13.6 5.7M4 12a8 8 0 0 1 13.6-5.7M18 3v4h-4M6 21v-4h4"/>',
+  bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
+  "eye-closed": '<path d="M4 4l16 16M9.9 6.2A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.5M6 8A16.6 16.6 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.2 3.3-.6"/>',
+  play: '<path d="M7 4.5v15l12-7.5Z"/>',
+  debug: '<path d="M8 8a4.5 4.5 0 0 1 8 0M6 13a6 6 0 0 1 12 0v3a6 6 0 0 1-12 0Z"/><path d="M12 8v13M3 13h3M18 13h3M5 6l3 2.5M19 6l-3 2.5M5 20l3-2.5M19 20l-3-2.5"/>',
+  file: '<path d="M7 3h7l4 4v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v4h4"/>',
+  save: '<path d="M5 3h11l5 5v13H5Z"/><path d="M8 3v5h8V3M8 21v-7h8v7"/>',
+  download: '<path d="M12 4v11M7 11l5 5 5-5M4.5 20h15"/>',
+  signout: '<path d="M14 4h5v16h-5M3 12h11M10.5 7 15.5 12l-5 5"/>',
+};
+const icon = (name, cls = "") => `<span class="icon ${cls}" aria-hidden="true"><svg viewBox="0 0 24 24">${ICON_PATHS[name] || ""}</svg></span>`;
+function hydrateIcons(root = document) {
+  root.querySelectorAll("[data-icon]").forEach((el) => { el.innerHTML = icon(el.dataset.icon); });
+}
+
+/* ───────────────────────── workspace files ───────────────────────── */
+const FILES = [
+  { path: "src/graph.js", language: "javascript", code: `import { MinHeap } from "./heap.js";
 import { normalizeWeights } from "./weights.js";
 
 // Dijkstra over a weighted graph, with path reconstruction.
@@ -57,16 +104,85 @@ export function allPairs(graph) {
 }
 
 export const prepare = (raw) => normalizeWeights(raw);
-`,
-  },
-  {
-    id: "api",
-    label: "🚀 API service (JS)",
-    language: "javascript",
-    code: `import express from "express";
-import { requireAuth } from "./auth.js";
-import { db } from "./db.js";
-import { cache } from "./cache.js";
+` },
+  { path: "src/heap.js", language: "javascript", code: `// Binary min-heap keyed by priority. Used by the graph engine.
+export class MinHeap {
+  #items = [];
+
+  get size() { return this.#items.length; }
+  isEmpty() { return this.#items.length === 0; }
+
+  push(value, priority) {
+    this.#items.push({ value, priority });
+    this.#bubbleUp(this.#items.length - 1);
+  }
+
+  pop() {
+    const top = this.#items[0];
+    const last = this.#items.pop();
+    if (this.#items.length > 0) {
+      this.#items[0] = last;
+      this.#sinkDown(0);
+    }
+    return top?.value;
+  }
+
+  #bubbleUp(index) {
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (this.#items[parent].priority <= this.#items[index].priority) break;
+      [this.#items[parent], this.#items[index]] =
+        [this.#items[index], this.#items[parent]];
+      index = parent;
+    }
+  }
+
+  #sinkDown(index) {
+    const n = this.#items.length;
+    for (;;) {
+      const left = 2 * index + 1;
+      const right = left + 1;
+      let smallest = index;
+      if (left < n && this.#items[left].priority < this.#items[smallest].priority) smallest = left;
+      if (right < n && this.#items[right].priority < this.#items[smallest].priority) smallest = right;
+      if (smallest === index) break;
+      [this.#items[smallest], this.#items[index]] =
+        [this.#items[index], this.#items[smallest]];
+      index = smallest;
+    }
+  }
+}
+` },
+  { path: "src/weights.js", language: "javascript", code: `// Normalise raw edge weights into a graph the engine can traverse.
+export function normalizeWeights(raw) {
+  const adjacency = new Map();
+  for (const [from, to, weight] of raw) {
+    if (!Number.isFinite(weight) || weight < 0) {
+      throw new RangeError("edge weights must be finite and non-negative");
+    }
+    if (!adjacency.has(from)) adjacency.set(from, []);
+    if (!adjacency.has(to)) adjacency.set(to, []);
+    adjacency.get(from).push({ to, weight });
+    adjacency.get(to).push({ to: from, weight });
+  }
+  return {
+    nodes: () => [...adjacency.keys()],
+    neighbors: (node) => adjacency.get(node) ?? [],
+  };
+}
+
+export function totalWeight(graph) {
+  let sum = 0;
+  for (const node of graph.nodes()) {
+    for (const edge of graph.neighbors(node)) sum += edge.weight;
+  }
+  return sum / 2;
+}
+` },
+  { path: "src/api/projects.js", language: "javascript", code: `import express from "express";
+import { requireAuth } from "../auth.js";
+import { db } from "../db.js";
+import { cache } from "../cache.js";
 
 const router = express.Router();
 
@@ -101,13 +217,8 @@ export function healthScore(project) {
 }
 
 export default router;
-`,
-  },
-  {
-    id: "legacy",
-    label: "🧟 Legacy mess (JS)",
-    language: "javascript",
-    code: `var data = [];
+` },
+  { path: "src/legacy/orders.js", language: "javascript", code: `var data = [];
 function processOrders(orders, user, flag) {
   var total = 0;
   for (var i = 0; i < orders.length; i++) {
@@ -140,13 +251,8 @@ function processOrders(orders, user, flag) {
 }
 function sendEmail(to, total) { eval("send('" + to + "', " + total + ")"); }
 function unusedHelper(x) { return x * 42 + 1337; }
-`,
-  },
-  {
-    id: "pipeline",
-    label: "🐍 Data pipeline (Python)",
-    language: "python",
-    code: `import csv
+` },
+  { path: "pipeline/readings.py", language: "python", code: `import csv
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
@@ -199,56 +305,197 @@ def summarise(by_sensor):
 
 if __name__ == "__main__":
     print(summarise(flag_outliers(load_readings("readings.csv"))))
-`,
+` },
+  { path: "README.md", language: "markdown", code: `# intellicode-hub
+
+Code intelligence, in the editor.
+
+## What it does
+
+- Live complexity, nesting and smell diagnostics as you type
+- Call-graph mapping sized by complexity, coloured by risk
+- Health scores with what-if refactor simulation
+- Chat actions: explain, refactor, complete, write tests
+
+## Run the real thing
+
+    npm install
+    npm run dev
+
+The backend is stateless (JWT), pools Postgres, and rate-limits
+per tier. See docs/SCALING.md for the horizontal-scaling story.
+` },
+  { path: "package.json", language: "json", code: `{
+  "name": "intellicode-hub",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test backend/test/"
   },
+  "dependencies": {
+    "express": "^4.19.2",
+    "pg": "^8.12.0",
+    "react": "^18.3.1"
+  }
+}
+` },
 ];
-
-const $ = (id) => document.getElementById(id);
-const editor = $("editor");
-const highlightCode = $("highlight-code");
-const gutter = $("gutter");
-let analysis = null;
-let apiBase = "";
-let apiToken = "";
-let aiTimer = null;
-
-const escapeHtml = (s) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-/* ---------------- syntax highlighting (hand-rolled, no CDN) ------------- */
-const KEYWORDS = {
-  javascript: "import|from|export|default|function|return|const|let|var|if|else|for|while|do|new|class|extends|async|await|try|catch|finally|throw|switch|case|break|continue|typeof|instanceof|in|of|this|null|undefined|true|false|yield|static|get|set",
-  python: "import|from|def|return|class|if|elif|else|for|while|with|as|try|except|finally|raise|lambda|yield|pass|break|continue|and|or|not|in|is|None|True|False|global|nonlocal|assert|del|async|await",
+FILES.forEach((f) => {
+  f.name = f.path.split("/").pop();
+  f.dirty = false;
+  f.savedCode = f.code;
+});
+const fileByPath = (path) => FILES.find((f) => f.path === path);
+const LANG_LABEL = { javascript: "JavaScript", python: "Python", markdown: "Markdown", json: "JSON" };
+const FILE_ICON = {
+  javascript: ["JS", "#e8d44d"], python: ["Py", "#4b8bbe"],
+  markdown: ["M↓", "#519aba"], json: ["{}", "#cbcb41"],
+};
+const fileIcon = (f) => {
+  const [label, color] = FILE_ICON[f.language] || ["<>", "#a074c4"];
+  return `<span class="file-ico" style="color:${color}">${label}</span>`;
 };
 
+/* ───────────────────────── account + settings store ───────────────────────── */
+const LS = { users: "ic.users.v1", session: "ic.session.v1", prefs: "ic.prefs.v1" };
+const store = {
+  read(key, fallback) {
+    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+    catch { return fallback; }
+  },
+  write(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } },
+  remove(key) { try { localStorage.removeItem(key); } catch { /* ignore */ } },
+};
+const AVATAR_COLORS = ["#0078d4", "#8764b8", "#107c10", "#ca5010", "#a4262c", "#038387", "#986f0b", "#5c2e91"];
+const DEFAULT_PREFS = {
+  theme: "dark", fontSize: 13.5, tabSize: 2, minimap: true,
+  wordWrap: false, lineNumbers: true, panelOpen: true, chatOpen: false,
+};
+const hashPw = (s) => { // demo-only obfuscation, never a real credential store
+  let h = 5381;
+  for (let i = 0; i < s.length; i += 1) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return `demo$${h.toString(36)}`;
+};
+const initialsOf = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
+
+const state = {
+  view: "explorer",
+  openTabs: ["src/graph.js", "src/legacy/orders.js"],
+  activePath: "src/graph.js",
+  specialTab: null, // "settings" | "auth-signin" | "auth-signup" | "auth-forgot" | "profile"
+  sidebarOpen: true,
+  panelOpen: true,
+  panelTab: "problems",
+  panelMax: false,
+  chatOpen: false,
+  splitOpen: false,
+  closedFolders: new Set(),
+  outlineOpen: true,
+  staged: new Set(),
+  extensions: { intellicode: true, prettier: true, eslint: true, python: false, gitlens: false },
+  whatif: { split: false, nesting: false },
+  searchQuery: "",
+  user: null,
+  prefs: { ...DEFAULT_PREFS },
+  apiBase: "",
+  apiToken: "",
+  notifications: [],
+  output: [],
+  terminal: [],
+  findIndex: -1,
+};
+let analysis = null;      // analysis of active file
+let allAnalysis = {};     // path -> analysis
+let debounce = null;
+
+function loadSession() {
+  const prefs = store.read(LS.prefs, null);
+  if (prefs) state.prefs = { ...DEFAULT_PREFS, ...prefs };
+  const session = store.read(LS.session, null);
+  if (session?.email) {
+    const users = store.read(LS.users, []);
+    const user = users.find((u) => u.email === session.email);
+    if (user) {
+      state.user = user;
+      if (user.prefs) state.prefs = { ...DEFAULT_PREFS, ...user.prefs };
+    }
+  }
+  state.panelOpen = state.prefs.panelOpen !== false;
+  state.chatOpen = !!state.prefs.chatOpen;
+}
+function savePrefs() {
+  store.write(LS.prefs, state.prefs);
+  if (state.user) {
+    const users = store.read(LS.users, []);
+    const i = users.findIndex((u) => u.email === state.user.email);
+    if (i >= 0) { users[i].prefs = state.prefs; state.user = users[i]; store.write(LS.users, users); }
+  }
+}
+function applyPrefs() {
+  const p = state.prefs;
+  document.documentElement.dataset.theme = p.theme;
+  document.documentElement.style.setProperty("--code-size", `${p.fontSize}px`);
+  document.documentElement.style.setProperty("--tab-size", String(p.tabSize));
+  const mm = $("minimap"); if (mm) mm.hidden = !p.minimap;
+  const ed = $("editor"), hl = document.querySelector(".highlight");
+  if (ed) ed.wrap = p.wordWrap ? "soft" : "off";
+  if (ed) ed.classList.toggle("wrap-on", !!p.wordWrap);
+  if (hl) hl.classList.toggle("wrap-on", !!p.wordWrap);
+  const gutter = $("gutter"); if (gutter) gutter.style.display = p.lineNumbers ? "" : "none";
+  savePrefs();
+  syncScroll(); drawMinimap();
+}
+
+/* ───────────────────────── syntax highlighting ───────────────────────── */
+const KEYWORDS = {
+  javascript: "import|from|export|default|function|return|const|let|var|new|class|extends|async|await|try|finally|throw|switch|case|break|continue|typeof|instanceof|in|of|this|null|undefined|true|false|yield|static|get|set|delete|void",
+  python: "import|from|def|return|class|with|as|try|finally|raise|lambda|yield|pass|break|continue|global|nonlocal|assert|del|async|await|None|True|False",
+  json: "true|false|null",
+  markdown: "",
+};
+const CONTROL = {
+  javascript: "if|else|for|while|do|catch",
+  python: "if|elif|else|for|while|except|and|or|not|is",
+};
 function highlight(code, language) {
+  if (language === "markdown") {
+    return code.split("\n").map((line) => {
+      const esc = escapeHtml(line);
+      if (/^#{1,6}\s/.test(line)) return `<span class="tok-kw">${esc}</span>`;
+      if (/^\s*[-*]\s/.test(line)) return esc.replace(/^(\s*[-*])/, '<span class="tok-ctrl">$1</span>');
+      return esc.replace(/`([^`]+)`/g, '<span class="tok-str">`$1`</span>');
+    }).join("\n") + "\n";
+  }
   const kw = KEYWORDS[language] || KEYWORDS.javascript;
-  const pattern = new RegExp(
-    [
-      "(\\/\\/[^\\n]*|#[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)", // comments
-      "(`(?:\\\\.|[^`\\\\])*`|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')", // strings
-      "\\b(\\d[\\d_]*(?:\\.\\d+)?)\\b", // numbers
-      `\\b(${kw})\\b`, // keywords
-      "\\b([A-Z][A-Za-z0-9_]*)\\b", // types / classes
-      "\\b([A-Za-z_$][\\w$]*)(?=\\s*\\()", // function calls
-    ].join("|"),
-    "g"
-  );
-  let out = "";
-  let last = 0;
+  const ctrl = CONTROL[language] || CONTROL.javascript;
+  const pattern = new RegExp([
+    "(\\/\\/[^\\n]*|#[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/|\"\"\"[\\s\\S]*?\"\"\")",
+    "(`(?:\\\\.|[^`\\\\])*`|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')",
+    "\\b(\\d[\\d_]*(?:\\.\\d+)?)\\b",
+    ctrl ? `\\b(${ctrl})\\b` : "(?!)",
+    kw ? `\\b(${kw})\\b` : "(?!)",
+    "\\b([A-Z][A-Za-z0-9_]*)\\b",
+    "\\b([A-Za-z_$][\\w$]*)(?=\\s*\\()",
+    "(?<![\\w$])([A-Za-z_$][\\w$]*)(?=\\s*:)",
+  ].join("|"), "g");
+  let out = ""; let last = 0;
   for (const match of code.matchAll(pattern)) {
     out += escapeHtml(code.slice(last, match.index));
-    const [whole, comment, str, num, keyword, type, fn] = match;
+    const [whole, comment, str, num, control, keyword, type, fn, prop] = match;
     const cls = comment ? "tok-com" : str ? "tok-str" : num ? "tok-num"
-      : keyword ? "tok-kw" : type ? "tok-type" : "tok-fn";
+      : control ? "tok-ctrl" : keyword ? "tok-kw" : type ? "tok-type"
+      : fn ? "tok-fn" : "tok-var";
     out += `<span class="${cls}">${escapeHtml(whole)}</span>`;
     last = match.index + whole.length;
   }
   out += escapeHtml(code.slice(last));
-  return out + "\n"; // trailing newline keeps overlay height in sync
+  return out + "\n";
 }
 
-/* --------------------------- analysis engine ---------------------------- */
+/* ───────────────────────── analysis engine (reused) ───────────────────────── */
 function detectLanguage(code) {
   const py = (code.match(/^\s*(def |class |import |from \w+ import|print\()/gm) || []).length
     + (code.match(/:\s*$/gm) || []).length;
@@ -256,29 +503,27 @@ function detectLanguage(code) {
     + (code.match(/[{};]/g) || []).length / 4;
   return py > js ? "python" : "javascript";
 }
-
 const BRANCH = {
   javascript: /\b(if|else if|for|while|case|catch)\b|&&|\|\||\?[^?.:]/g,
   python: /\b(if|elif|for|while|except|and|or)\b/g,
 };
-
 function findFunctions(lines, language) {
-  const functions = [];
-  const defs = [];
+  const functions = []; const defs = [];
   lines.forEach((line, i) => {
     let m;
     if (language === "python") {
       m = line.match(/^(\s*)(?:async\s+)?def\s+(\w+)\s*\(([^)]*)\)/);
       if (m) defs.push({ name: m[2], line: i, indent: m[1].length, params: m[3] });
-    } else {
-      m = line.match(/(?:function\s+(\w+)|const\s+(\w+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>|(\w+)\s*\([^)]*\)\s*\{)/);
-      const name = m && (m[1] || m[2] || m[3]);
-      if (name && !["if", "for", "while", "switch", "catch"].includes(name)) {
-        defs.push({ name, line: i, indent: line.match(/^\s*/)[0].length, params: "" });
+      const c = line.match(/^(\s*)class\s+(\w+)/);
+      if (c) defs.push({ name: c[2], line: i, indent: c[1].length, params: "", kind: "class" });
+    } else if (language === "javascript") {
+      m = line.match(/(?:function\s+(\w+)|const\s+(\w+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>|class\s+(\w+)|^\s{2}(?:#)?(\w+)\s*\([^)]*\)\s*\{)/);
+      const name = m && (m[1] || m[2] || m[3] || m[4]);
+      if (name && !["if", "for", "while", "switch", "catch", "constructor"].includes(name)) {
+        defs.push({ name, line: i, indent: line.match(/^\s*/)[0].length, params: "", kind: m[3] ? "class" : "function" });
       }
     }
   });
-
   for (const def of defs) {
     let end = def.line;
     if (language === "python") {
@@ -287,8 +532,7 @@ function findFunctions(lines, language) {
         end = i;
       }
     } else {
-      let depth = 0;
-      let started = false;
+      let depth = 0; let started = false;
       for (let i = def.line; i < lines.length; i += 1) {
         for (const ch of lines[i]) {
           if (ch === "{") { depth += 1; started = true; }
@@ -299,21 +543,13 @@ function findFunctions(lines, language) {
       }
     }
     const body = lines.slice(def.line, end + 1).join("\n");
-    const branches = (body.match(BRANCH[language]) || []).length;
-    functions.push({
-      ...def,
-      endLine: end,
-      length: end - def.line + 1,
-      complexity: 1 + branches,
-      body,
-    });
+    const branches = (body.match(BRANCH[language] || BRANCH.javascript) || []).length;
+    functions.push({ ...def, endLine: end, length: end - def.line + 1, complexity: 1 + branches, body });
   }
   return functions;
 }
-
 function nestingDepth(lines, language) {
-  let max = 0;
-  let depth = 0;
+  let max = 0; let depth = 0;
   for (const line of lines) {
     if (language === "python") {
       if (!line.trim()) continue;
@@ -328,7 +564,6 @@ function nestingDepth(lines, language) {
   }
   return max;
 }
-
 function findImports(lines, language) {
   const imports = [];
   lines.forEach((line, i) => {
@@ -336,563 +571,2004 @@ function findImports(lines, language) {
     if (language === "python") {
       m = line.match(/^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))/);
       if (m) imports.push({ name: (m[1] || m[2]).split(".")[0], line: i });
-    } else {
-      m = line.match(/^\s*import\s+(?:.*?\s+from\s+)?["']([^"']+)["']/)
-        || line.match(/require\(["']([^"']+)["']\)/);
+    } else if (language === "javascript") {
+      m = line.match(/^\s*import\s+(?:.*?\s+from\s+)?["']([^"']+)["']/) || line.match(/require\(["']([^"']+)["']\)/);
       if (m) imports.push({ name: m[1].replace(/^\.\//, "").replace(/\.(js|jsx|ts|tsx)$/, ""), line: i });
     }
   });
   return imports;
 }
-
 function findSmells(lines, functions, language) {
   const smells = [];
-  const add = (line, severity, title, detail) =>
-    smells.push({ line, severity, title, detail });
-
+  const add = (line, severity, code, title, detail) => smells.push({ line, severity, code, title, detail });
   for (const fn of functions) {
-    if (fn.length > 40) add(fn.line, "high", `Long function: ${fn.name} (${fn.length} lines)`,
-      "Split it into focused helpers — long functions hide bugs and resist testing.");
-    else if (fn.length > 25) add(fn.line, "medium", `Growing function: ${fn.name} (${fn.length} lines)`,
-      "Consider extracting a helper before it grows further.");
-    if (fn.complexity > 12) add(fn.line, "high", `High complexity: ${fn.name} (cyclomatic ${fn.complexity})`,
-      "Many paths through this function — each one needs a test. Extract branches or use a lookup table.");
-    else if (fn.complexity > 7) add(fn.line, "medium", `Moderate complexity: ${fn.name} (cyclomatic ${fn.complexity})`,
-      "Watch this one; guard clauses can flatten it.");
+    if (fn.length > 40) add(fn.line, "high", "IC101", `Long function: ${fn.name} (${fn.length} lines)`, "Split it into focused helpers — long functions hide bugs and resist testing.");
+    else if (fn.length > 25) add(fn.line, "medium", "IC102", `Growing function: ${fn.name} (${fn.length} lines)`, "Consider extracting a helper before it grows further.");
+    if (fn.complexity > 12) add(fn.line, "high", "IC103", `High complexity: ${fn.name} (cyclomatic ${fn.complexity})`, "Many paths through this function — each one needs a test.");
+    else if (fn.complexity > 7) add(fn.line, "medium", "IC104", `Moderate complexity: ${fn.name} (cyclomatic ${fn.complexity})`, "Guard clauses can flatten this.");
   }
-
   const seen = new Map();
   lines.forEach((line, i) => {
     const trimmed = line.trim();
-    if (line.length > 110) add(i, "low", "Very long line", `${line.length} characters — hard to review side-by-side.`);
-    if (/\bTODO\b|\bFIXME\b/.test(line)) add(i, "low", "TODO/FIXME left in code", "Track it in an issue so it does not get forgotten.");
+    if (line.length > 110) add(i, "low", "IC201", "Very long line", `${line.length} characters — hard to review side-by-side.`);
+    if (/\bTODO\b|\bFIXME\b/.test(line)) add(i, "low", "IC202", "TODO/FIXME left in code", "Track it in an issue so it does not get forgotten.");
     if (language === "javascript") {
-      if (/\bvar\s+/.test(line)) add(i, "medium", "`var` declaration", "Prefer const/let — var hoists and leaks scope.");
-      if (/[^=!<>]==[^=]/.test(line)) add(i, "medium", "Loose equality `==`", "Use === to avoid type-coercion surprises.");
-      if (/\beval\s*\(/.test(line)) add(i, "high", "`eval()` call", "Arbitrary code execution risk — replace with a safe parser/dispatch.");
-      if (/console\.log/.test(line)) add(i, "low", "console.log in code", "Use structured logging with levels in production.");
-      if (/catch\s*\([^)]*\)\s*\{\s*\}/.test(line)) add(i, "high", "Empty catch block", "Swallowed errors make failures invisible — log or rethrow.");
-    } else {
-      if (/^\s*print\(/.test(line) && !/if __name__/.test(lines[i - 1] || "")) {
-        add(i, "low", "print() debugging", "Use the logging module so output can be levelled/filtered.");
-      }
-      if (/except\s*:/.test(line)) add(i, "medium", "Bare except:", "Catches KeyboardInterrupt/SystemExit too — name the exception.");
+      if (/\bvar\s+/.test(line)) add(i, "medium", "IC301", "`var` declaration", "Prefer const/let — var hoists and leaks scope.");
+      if (/[^=!<>]==[^=]/.test(line)) add(i, "medium", "IC302", "Loose equality `==`", "Use === to avoid type-coercion surprises.");
+      if (/\beval\s*\(/.test(line)) add(i, "high", "IC303", "`eval()` call", "Arbitrary code execution risk — replace with a safe parser/dispatch.");
+      if (/console\.log/.test(line)) add(i, "low", "IC304", "console.log in code", "Use structured logging with levels in production.");
+      if (/catch\s*\([^)]*\)\s*\{\s*\}/.test(line)) add(i, "high", "IC305", "Empty catch block", "Swallowed errors make failures invisible — log or rethrow.");
+    } else if (language === "python") {
+      if (/except\s*:/.test(line)) add(i, "medium", "IC401", "Bare except:", "Catches KeyboardInterrupt/SystemExit too — name the exception.");
     }
     const magic = trimmed.match(/(?<![\w.])(\d{3,})(?![\w.])/);
     if (magic && !/^\s*(\/\/|#)/.test(line) && !/const|let|[A-Z_]{3,}\s*=/.test(line)) {
-      add(i, "low", `Magic number ${magic[1]}`, "Name it as a constant so its meaning survives.");
+      add(i, "low", "IC203", `Magic number ${magic[1]}`, "Name it as a constant so its meaning survives.");
     }
     if (trimmed.length > 24) {
-      if (seen.has(trimmed)) {
-        add(i, "low", "Duplicated line", `Same as line ${seen.get(trimmed) + 1} — extract a helper or loop.`);
-      } else seen.set(trimmed, i);
+      if (seen.has(trimmed)) add(i, "low", "IC204", "Duplicated line", `Same as line ${seen.get(trimmed) + 1} — extract a helper or loop.`);
+      else seen.set(trimmed, i);
     }
   });
-
-  const called = new Set();
   const whole = lines.join("\n");
   for (const fn of functions) {
     const uses = (whole.match(new RegExp(`\\b${fn.name}\\s*\\(`, "g")) || []).length;
-    if (uses > 1) called.add(fn.name);
-  }
-  for (const fn of functions) {
-    if (!called.has(fn.name) && !/^(main|__main__)$/.test(fn.name)
+    if (uses <= 1 && !/^(main|__main__)$/.test(fn.name)
         && !new RegExp(`export[^\\n]*\\b${fn.name}\\b`).test(whole)) {
-      add(fn.line, "low", `Possibly unused: ${fn.name}`,
-        "Defined here but never called in this snippet (may be an entry point).");
+      add(fn.line, "low", "IC205", `Possibly unused: ${fn.name}`, "Defined here but never called in this file (may be an entry point).");
     }
   }
   return smells.sort((a, b) => a.line - b.line);
 }
-
 function analyse(code, language) {
   const lines = code.split("\n");
   const nonEmpty = lines.filter((l) => l.trim());
   const comments = lines.filter((l) => /^\s*(\/\/|#|\/\*|\*)/.test(l));
   const functions = findFunctions(lines, language);
   const imports = findImports(lines, language);
-  const smells = findSmells(lines, functions, language);
+  const smells = (language === "javascript" || language === "python")
+    ? findSmells(lines, functions, language) : [];
   const nesting = nestingDepth(lines, language);
   const totalComplexity = functions.reduce((s, f) => s + f.complexity, 0);
   const avgComplexity = functions.length ? totalComplexity / functions.length : 1;
   const maxComplexity = functions.reduce((m, f) => Math.max(m, f.complexity), 0);
-  const avgFnLength = functions.length
-    ? functions.reduce((s, f) => s + f.length, 0) / functions.length : 0;
+  const avgFnLength = functions.length ? functions.reduce((s, f) => s + f.length, 0) / functions.length : 0;
   const commentRatio = nonEmpty.length ? comments.length / nonEmpty.length : 0;
-
-  // Call graph edges: function A -> function B if B is invoked in A's body.
   const edges = [];
   for (const fn of functions) {
     for (const other of functions) {
-      if (other.name === fn.name) continue;
-      if (new RegExp(`\\b${other.name}\\s*\\(`).test(fn.body)) {
+      if (other.name !== fn.name && new RegExp(`\\b${other.name}\\s*\\(`).test(fn.body)) {
         edges.push({ from: fn.name, to: other.name, kind: "call" });
       }
     }
     for (const imp of imports) {
       const base = imp.name.split("/").pop();
-      if (new RegExp(`\\b${base}\\b`).test(fn.body)) {
-        edges.push({ from: fn.name, to: `📦 ${imp.name}`, kind: "dep" });
-      }
+      if (new RegExp(`\\b${base}\\b`).test(fn.body)) edges.push({ from: fn.name, to: imp.name, kind: "dep" });
     }
   }
-
-  // Scores (0-100). Deliberately transparent heuristics, like the backend's
-  // local fallback — the point is a consistent signal, not false precision.
-  const smellPenalty = smells.reduce(
-    (s, x) => s + (x.severity === "high" ? 9 : x.severity === "medium" ? 4 : 1.5), 0);
+  const smellPenalty = smells.reduce((s, x) => s + (x.severity === "high" ? 9 : x.severity === "medium" ? 4 : 1.5), 0);
   const complexityScore = clamp(100 - (avgComplexity - 1) * 9 - Math.max(0, maxComplexity - 10) * 3);
-  const maintainability = clamp(
-    100 - smellPenalty - Math.max(0, avgFnLength - 18) * 1.2
+  const maintainability = clamp(100 - smellPenalty - Math.max(0, avgFnLength - 18) * 1.2
     - Math.max(0, nesting - 3) * 6 + Math.min(8, commentRatio * 40));
   const risk = clamp(100 - maintainability * 0.55 - complexityScore * 0.45);
   const health = clamp((maintainability + complexityScore + (100 - risk)) / 3);
-
   return {
     language, lines, loc: nonEmpty.length, totalLines: lines.length,
     comments: comments.length, commentRatio, functions, imports, smells,
-    nesting, totalComplexity, avgComplexity, maxComplexity, avgFnLength, edges,
+    nesting, avgComplexity, maxComplexity, avgFnLength, edges,
     scores: { health, maintainability, complexity: complexityScore, risk },
   };
 }
-const clamp = (v) => Math.max(0, Math.min(100, Math.round(v)));
-
-/* ------------------------------ rendering ------------------------------- */
-const scoreColor = (v, invert = false) => {
-  const good = invert ? v < 35 : v >= 70;
-  const mid = invert ? v < 60 : v >= 45;
-  return good ? "var(--green)" : mid ? "var(--amber)" : "var(--red)";
-};
-
-function gauge(label, value, invert = false) {
-  const r = 42;
-  const arc = Math.PI * r; // semicircle
-  const filled = (value / 100) * arc;
-  return `<div class="gauge">
-    <svg viewBox="0 0 104 64" role="img" aria-label="${label}: ${value} of 100">
-      <path class="track" d="M10 58 A42 42 0 0 1 94 58" fill="none" stroke-width="9" stroke-linecap="round"/>
-      <path class="value-arc" d="M10 58 A42 42 0 0 1 94 58" fill="none" stroke-width="9"
-        stroke-linecap="round" stroke="${scoreColor(value, invert)}"
-        stroke-dasharray="${arc}" stroke-dashoffset="${arc - filled}"/>
-    </svg>
-    <div class="gauge-num">${value}</div>
-    <div class="gauge-label">${label}</div>
-  </div>`;
+function analyseAll() {
+  allAnalysis = {};
+  for (const f of FILES) allAnalysis[f.path] = analyse(f.code, f.language);
+  analysis = allAnalysis[state.activePath];
 }
-
+const allProblems = () => FILES.flatMap((f) =>
+  (allAnalysis[f.path]?.smells || []).map((s) => ({ ...s, path: f.path })));
+const problemCounts = () => {
+  const p = allProblems();
+  return { errors: p.filter((x) => x.severity === "high").length, warnings: p.filter((x) => x.severity !== "high").length, total: p.length };
+};
 function simulatedScores(a) {
-  // What-if toggles: estimate the score if the chosen refactor happened.
   let { health, maintainability, complexity, risk } = a.scores;
   const notes = [];
-  if ($("whatif-split").checked) {
+  if (state.whatif.split) {
     const long = a.functions.filter((f) => f.length > 25).length;
-    if (long) {
-      maintainability = clamp(maintainability + long * 6);
-      complexity = clamp(complexity + long * 4);
-      notes.push(`Splitting ${long} long function(s) lifts maintainability.`);
-    } else notes.push("No long functions to split — already tidy.");
+    if (long) { maintainability = clamp(maintainability + long * 6); complexity = clamp(complexity + long * 4); notes.push(`Splitting ${long} long function(s) lifts maintainability.`); }
+    else notes.push("No long functions to split — already tidy.");
   }
-  if ($("whatif-nesting").checked) {
-    if (a.nesting > 3) {
-      maintainability = clamp(maintainability + (a.nesting - 3) * 6);
-      risk = clamp(risk - (a.nesting - 3) * 4);
-      notes.push(`Flattening nesting from ${a.nesting} levels cuts risk.`);
-    } else notes.push("Nesting is already shallow.");
+  if (state.whatif.nesting) {
+    if (a.nesting > 3) { maintainability = clamp(maintainability + (a.nesting - 3) * 6); risk = clamp(risk - (a.nesting - 3) * 4); notes.push(`Flattening nesting from ${a.nesting} levels cuts risk.`); }
+    else notes.push("Nesting is already shallow.");
   }
   health = clamp((maintainability + complexity + (100 - risk)) / 3);
-  $("whatif-note").textContent = notes.join(" ");
-  return { health, maintainability, complexity, risk };
+  return { health, maintainability, complexity, risk, notes };
+}
+function reportObject() {
+  return {
+    tool: "intellicode-hub", generatedAt: new Date().toISOString(),
+    workspace: "intellicode-hub",
+    files: FILES.map((f) => {
+      const a = allAnalysis[f.path];
+      return {
+        path: f.path, language: f.language, loc: a.loc, scores: a.scores,
+        functions: a.functions.map((fn) => ({ name: fn.name, line: fn.line + 1, length: fn.length, complexity: fn.complexity })),
+        problems: a.smells.map((s) => ({ line: s.line + 1, severity: s.severity, code: s.code, title: s.title })),
+      };
+    }),
+  };
 }
 
-function render(a) {
+/* ───────────────────────── local AI engine ───────────────────────── */
+function localAi(kind, a, file, selection) {
+  const top = [...a.functions].sort((x, y) => y.complexity - x.complexity)[0];
+  const fnList = a.functions.map((f) => `${f.name} (L${f.line + 1}, complexity ${f.complexity})`).join(", ");
+  const scope = selection ? `the selected code in ${file.name}` : file.name;
+  if (kind === "explain") {
+    return [
+      `${scope} is ${a.loc} lines of ${LANG_LABEL[a.language] || a.language} with ${a.functions.length} function(s)`
+        + (a.imports.length ? `, importing ${a.imports.map((i) => i.name).join(", ")}` : "") + ".",
+      a.functions.length ? `Functions: ${fnList}.` : "No functions detected — this reads as top-level code.",
+      top ? `The centre of gravity is ${top.name}: ${top.length} lines, cyclomatic complexity ${top.complexity}.` : "",
+      `Health ${a.scores.health}/100 · maintainability ${a.scores.maintainability}/100 · risk ${a.scores.risk}/100. `
+        + (a.smells.length ? `Top issue: ${a.smells[0].title} (line ${a.smells[0].line + 1}).` : "No problems flagged — structure looks clean."),
+    ].filter(Boolean).join("\n\n");
+  }
+  if (kind === "complete") {
+    const lastFn = a.functions[a.functions.length - 1];
+    return a.language === "python"
+      ? `Suggested continuation:\n\ndef ${lastFn ? lastFn.name + "_tests" : "main"}():\n    # cover the happy path and one failure path\n    assert True`
+      : `Suggested continuation:\n\n// Guard the inputs, then cover ${top ? top.name : "the main flow"} with a test.\nexport function validateInput(input) {\n  if (input == null) throw new TypeError("input is required");\n  return input;\n}`;
+  }
+  if (kind === "refactor") {
+    const steps = [];
+    for (const f of a.functions.filter((x) => x.length > 25)) steps.push(`Split ${f.name} (${f.length} lines) — extract its branches into named helpers.`);
+    if (a.nesting > 3) steps.push(`Flatten nesting (currently ${a.nesting} levels) with guard clauses / early returns.`);
+    for (const s of a.smells.filter((x) => x.severity === "high").slice(0, 3)) steps.push(`Fix line ${s.line + 1}: ${s.title}. ${s.detail}`);
+    if (!steps.length) steps.push("Nothing urgent — structure is healthy. Next lever: tests around the highest-complexity function.");
+    return `Refactor plan for ${file.name}, in impact order:\n\n${steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}`;
+  }
+  if (kind === "tests") {
+    const ideas = a.functions.slice(0, 5).flatMap((f) => [
+      `• ${f.name}: happy path with typical input`,
+      `• ${f.name}: empty / boundary input`,
+      ...(f.complexity > 7 ? [`• ${f.name}: one test per branch (complexity ${f.complexity})`] : []),
+    ]);
+    return `Test ideas generated from the call graph:\n\n${ideas.join("\n") || "• Add a smoke test for the entry point."}`;
+  }
+  return localAi("explain", a, file, selection);
+}
+function answerQuestion(q) {
+  const file = fileByPath(state.activePath);
+  const lower = q.toLowerCase();
+  if (/complex|hardest|worst/.test(lower)) {
+    const top = [...analysis.functions].sort((x, y) => y.complexity - x.complexity)[0];
+    return top ? `The most complex function in ${file.name} is ${top.name} — cyclomatic complexity ${top.complexity} over ${top.length} lines (starts line ${top.line + 1}). ${top.complexity > 7 ? "Worth splitting or covering branch-by-branch." : "That is comfortably testable."}`
+      : `${file.name} has no functions to rank yet.`;
+  }
+  if (/health|score|quality/.test(lower)) {
+    const s = analysis.scores;
+    return `${file.name}: health ${s.health}/100, maintainability ${s.maintainability}, simplicity ${s.complexity}, risk ${s.risk}. ${analysis.smells.length} problem(s) open.`;
+  }
+  if (/problem|smell|error|warning|fix/.test(lower)) return localAi("refactor", analysis, file, "");
+  if (/test/.test(lower)) return localAi("tests", analysis, file, "");
+  if (/refactor|improve|clean/.test(lower)) return localAi("refactor", analysis, file, "");
+  if (/complete|continue|next/.test(lower)) return localAi("complete", analysis, file, "");
+  if (/hello|hi\b/.test(lower)) return `Hello${state.user ? " " + state.user.name.split(" ")[0] : ""}. Ask me to explain ${file.name}, rank its complexity, plan a refactor, or generate tests.`;
+  return localAi("explain", analysis, file, "");
+}
+
+/* ───────────────────────── notifications + output ───────────────────────── */
+function notify(title, body = "", kind = "info", action = null) {
+  const id = Date.now() + Math.random();
+  state.notifications.push({ id, title, body, kind });
+  const box = $("notifications");
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = `<span class="t-ico" style="color:var(--${kind === "error" ? "error" : kind === "warning" ? "warning" : "info"})">${icon(kind === "success" ? "check" : kind)}</span>
+    <div class="t-body"><div class="t-title">${escapeHtml(title)}</div>${body ? `<div>${escapeHtml(body)}</div>` : ""}
+    ${action ? `<button type="button" class="t-action">${escapeHtml(action.label)}</button>` : ""}</div>
+    <button type="button" aria-label="Dismiss">×</button>`;
+  const dismiss = () => { el.remove(); state.notifications = state.notifications.filter((n) => n.id !== id); renderStatus(); };
+  el.querySelector("button[aria-label]").addEventListener("click", dismiss);
+  if (action) el.querySelector(".t-action").addEventListener("click", () => { action.run(); dismiss(); });
+  box.appendChild(el);
+  setTimeout(dismiss, 7000);
+  renderStatus();
+  return id;
+}
+function logOutput(message) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  state.output.push({ ts, message });
+  if (state.panelTab === "output") renderPanel();
+}
+
+/* ───────────────────────── activity bar ───────────────────────── */
+const VIEWS = [
+  { id: "explorer", title: "EXPLORER", icon: "files", label: "Explorer (Ctrl+Shift+E)" },
+  { id: "search", title: "SEARCH", icon: "search", label: "Search (Ctrl+Shift+F)" },
+  { id: "scm", title: "SOURCE CONTROL", icon: "source-control", label: "Source Control (Ctrl+Shift+G)" },
+  { id: "run", title: "RUN AND DEBUG", icon: "run-debug", label: "Run and Debug (Ctrl+Shift+D)" },
+  { id: "extensions", title: "EXTENSIONS", icon: "extensions", label: "Extensions (Ctrl+Shift+X)" },
+  { id: "metrics", title: "INTELLICODE", icon: "graph", label: "Intellicode: Metrics & Call Graph" },
+];
+function renderActivity() {
+  const counts = problemCounts();
+  const dirty = FILES.filter((f) => f.dirty).length;
+  $("activity-top").innerHTML = VIEWS.map((v) => `
+    <button type="button" data-view="${v.id}" title="${v.label}"
+      class="${state.view === v.id && state.sidebarOpen ? "active" : ""}" aria-label="${v.label}">
+      ${icon(v.icon)}
+      ${v.id === "scm" && dirty ? `<span class="activity-badge">${dirty}</span>` : ""}
+      ${v.id === "metrics" && counts.total ? `<span class="activity-badge">${counts.total}</span>` : ""}
+    </button>`).join("");
+  $("activity-top").querySelectorAll("[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => setView(btn.dataset.view));
+  });
+  const account = $("account-btn");
+  if (state.user) {
+    account.innerHTML = `<span class="avatar" style="background:${state.user.color}">${escapeHtml(initialsOf(state.user.name))}</span>`;
+    account.title = `${state.user.name} (${state.user.email})`;
+  } else {
+    account.innerHTML = icon("account");
+    account.title = "Accounts — Sign in";
+  }
+}
+function setView(view) {
+  if (state.view === view && state.sidebarOpen) {
+    state.sidebarOpen = false;
+  } else {
+    state.view = view;
+    state.sidebarOpen = true;
+  }
+  renderSidebar(); renderActivity();
+  $("sidebar").hidden = !state.sidebarOpen;
+  $("sidebar").classList.toggle("mobile-open", state.sidebarOpen);
+}
+
+/* ───────────────────────── sidebar views ───────────────────────── */
+function renderSidebar() {
+  const view = VIEWS.find((v) => v.id === state.view);
+  $("sidebar-title").textContent = view.title;
+  const actions = {
+    explorer: [["new-file", "add", "New File…"], ["refresh", "refresh", "Refresh Explorer"], ["collapse", "collapse", "Collapse Folders"]],
+    search: [["refresh", "refresh", "Refresh"]],
+    scm: [["refresh", "refresh", "Refresh"]],
+    run: [["add", "add", "Add Configuration…"]],
+    extensions: [["refresh", "refresh", "Refresh"]],
+    metrics: [["export", "download", "Export Report (JSON)"]],
+  }[state.view] || [];
+  $("sidebar-actions").innerHTML = actions.map(([id, ic, label]) =>
+    `<button type="button" data-action="${id}" title="${label}">${icon(ic)}</button>`).join("");
+  $("sidebar-actions").querySelectorAll("[data-action]").forEach((btn) => {
+    btn.addEventListener("click", () => sidebarAction(btn.dataset.action));
+  });
+  const body = $("sidebar-body");
+  if (state.view === "explorer") body.innerHTML = explorerHtml();
+  else if (state.view === "search") body.innerHTML = searchHtml();
+  else if (state.view === "scm") body.innerHTML = scmHtml();
+  else if (state.view === "run") body.innerHTML = runHtml();
+  else if (state.view === "extensions") body.innerHTML = extensionsHtml();
+  else body.innerHTML = metricsHtml();
+  wireSidebar(body);
+}
+function sidebarAction(action) {
+  if (action === "refresh") { analyseAll(); renderAll(); logOutput("Explorer refreshed."); }
+  if (action === "collapse") {
+    ["src", "src/api", "src/legacy", "pipeline"].forEach((d) => state.closedFolders.add(d));
+    renderSidebar();
+  }
+  if (action === "new-file") {
+    const n = FILES.filter((f) => f.path.startsWith("src/untitled")).length + 1;
+    const path = `src/untitled-${n}.js`;
+    FILES.push({ path, name: `untitled-${n}.js`, language: "javascript", dirty: true, savedCode: "",
+      code: `// ${path} — start typing; analysis is live.\nexport function main() {\n  return "hello from Intellicode Hub";\n}\n` });
+    analyseAll(); openFile(path); notify("File created", path, "success");
+  }
+  if (action === "export") exportReport();
+  if (action === "add") { openFile("package.json"); notify("launch.json", "Run configurations live alongside package.json in this demo.", "info"); }
+}
+
+function treeHtml() {
+  const folders = {};
+  const rootFiles = [];
+  for (const f of FILES) {
+    const parts = f.path.split("/");
+    if (parts.length === 1) rootFiles.push(f);
+    else {
+      const dir = parts.slice(0, -1).join("/");
+      (folders[dir] = folders[dir] || []).push(f);
+    }
+  }
+  const fileRow = (f, depth) => {
+    const probs = allAnalysis[f.path]?.smells.length || 0;
+    return `<button type="button" class="tree-row ${f.path === state.activePath && !state.specialTab ? "active" : ""}"
+      data-open="${f.path}" style="padding-left:${depth * 14 + 22}px" title="${f.path}">
+      ${fileIcon(f)}<span class="grow">${escapeHtml(f.name)}</span>
+      ${probs ? `<span class="prob" style="color:var(--warning)">${probs}</span>` : ""}
+      ${f.dirty ? '<span class="dirty-dot"></span>' : ""}</button>`;
+  };
+  let html = "";
+  for (const dir of Object.keys(folders).sort()) {
+    const closed = state.closedFolders.has(dir);
+    const depth = dir.split("/").length - 1;
+    html += `<button type="button" class="tree-row ${closed ? "closed" : ""}" data-folder="${dir}"
+      style="padding-left:${depth * 14 + 6}px">
+      <span class="chev">${icon("chevron-down")}</span><span class="grow">${escapeHtml(dir.split("/").pop())}</span></button>`;
+    if (!closed) html += folders[dir].map((f) => fileRow(f, depth + 1)).join("");
+  }
+  html += rootFiles.map((f) => fileRow(f, 0)).join("");
+  return html;
+}
+function explorerHtml() {
+  const a = analysis;
+  const outline = a && a.functions.length ? a.functions.map((fn) => `
+    <button type="button" class="tree-row outline-row" data-jump="${fn.line}" title="${fn.name} — complexity ${fn.complexity}">
+      <span class="sym">${fn.kind === "class" ? "C" : "ƒ"}</span>
+      <span class="grow">${escapeHtml(fn.name)}</span>
+      <span class="prob" style="color:var(--breadcrumb-fg)">${fn.complexity}</span></button>`).join("")
+    : `<p class="side-note">No symbols in the active editor.</p>`;
+  return `
+    <div class="tree-section">
+      <button type="button" class="tree-section-head" data-section="workspace">
+        <span class="chev">${icon("chevron-down")}</span> intellicode-hub</button>
+      <div>${treeHtml()}</div>
+    </div>
+    <div class="tree-section">
+      <button type="button" class="tree-section-head ${state.outlineOpen ? "" : "closed"}" data-section="outline">
+        <span class="chev">${icon("chevron-down")}</span> Outline — ${escapeHtml(fileByPath(state.activePath).name)}</button>
+      ${state.outlineOpen ? `<div>${outline}</div>` : ""}
+    </div>
+    <div class="tree-section">
+      <button type="button" class="tree-section-head" data-section="timeline">
+        <span class="chev">${icon("chevron-down")}</span> Timeline</button>
+      <p class="side-note">${state.user ? `Signed in as ${escapeHtml(state.user.name)}.` : "Not signed in."}
+        ${FILES.filter((f) => f.dirty).length} unsaved change(s) in the workspace.</p>
+    </div>`;
+}
+function searchHtml() {
+  const q = state.searchQuery.trim();
+  let results = "";
+  if (q.length >= 2) {
+    const hits = [];
+    for (const f of FILES) {
+      f.code.split("\n").forEach((line, i) => {
+        if (line.toLowerCase().includes(q.toLowerCase())) hits.push({ f, line: i, text: line.trim() });
+      });
+    }
+    results = hits.length ? hits.slice(0, 60).map((h) => {
+      const idx = h.text.toLowerCase().indexOf(q.toLowerCase());
+      const marked = escapeHtml(h.text.slice(0, idx)) + "<mark>" + escapeHtml(h.text.slice(idx, idx + q.length)) + "</mark>" + escapeHtml(h.text.slice(idx + q.length));
+      return `<button type="button" class="result-row" data-open-line="${h.f.path}:${h.line}">
+        <span class="rr-file">${escapeHtml(h.f.name)}</span> <span style="color:var(--breadcrumb-fg)">${escapeHtml(h.f.path)}:${h.line + 1}</span>
+        <span class="rr-line">${marked}</span></button>`;
+    }).join("") : `<p class="side-note">No results for “${escapeHtml(q)}”.</p>`;
+    results = `<p class="side-note">${hits.length} result(s) in ${new Set(hits.map((h) => h.f.path)).size} file(s)</p>` + results;
+  } else {
+    results = `<p class="side-note">Search across all ${FILES.length} workspace files. Try “complexity”, “eval” or “export”.</p>`;
+  }
+  return `<div class="side-pad"><input class="side-input" id="search-input" type="text"
+    placeholder="Search" value="${escapeHtml(state.searchQuery)}" aria-label="Search workspace" /></div>${results}`;
+}
+function scmHtml() {
+  const dirty = FILES.filter((f) => f.dirty);
+  const staged = dirty.filter((f) => state.staged.has(f.path));
+  const unstaged = dirty.filter((f) => !state.staged.has(f.path));
+  const row = (f, isStaged) => `<div class="scm-row">
+      ${fileIcon(f)}<span class="grow" title="${f.path}">${escapeHtml(f.name)}</span>
+      <span class="tag">M</span>
+      <button type="button" data-open="${f.path}" title="Open file">${icon("file")}</button>
+      <button type="button" data-${isStaged ? "unstage" : "stage"}="${f.path}" title="${isStaged ? "Unstage" : "Stage"} changes">${icon(isStaged ? "close" : "add")}</button>
+      <button type="button" data-discard="${f.path}" title="Discard changes">${icon("refresh")}</button>
+    </div>`;
+  return `<div class="side-pad">
+      <input class="side-input" id="commit-msg" type="text" placeholder="Message (Ctrl+Enter to commit)" aria-label="Commit message" />
+      <button type="button" class="vs-btn block" id="commit-btn" ${staged.length ? "" : "disabled"}>Commit${staged.length ? ` (${staged.length} staged)` : ""}</button>
+      <p class="side-note" style="padding:4px 0">Branch <b>main</b> · ${dirty.length} change(s). Commits here are local to the demo.</p>
+    </div>
+    ${staged.length ? `<div class="tree-section"><div class="tree-section-head">Staged Changes</div>${staged.map((f) => row(f, true)).join("")}</div>` : ""}
+    ${unstaged.length ? `<div class="tree-section"><div class="tree-section-head">Changes</div>${unstaged.map((f) => row(f, false)).join("")}</div>` : ""}
+    ${!dirty.length ? `<p class="side-note">No changes. Edit a file and it will appear here — try fixing the <code>eval()</code> in orders.js.</p>` : ""}`;
+}
+function runHtml() {
+  const counts = problemCounts();
+  return `<div class="side-pad">
+    <button type="button" class="vs-btn block" id="run-analysis">${icon("play")} Run Analysis</button>
+    <button type="button" class="vs-btn secondary block" id="run-tests">Run Test Suite (simulated)</button>
+    <button type="button" class="vs-btn secondary block" id="run-debug">Debug Current File</button>
+  </div>
+  <div class="tree-section"><div class="tree-section-head">Breakpoints</div>
+    <p class="side-note">${counts.errors} error(s), ${counts.warnings} warning(s) across the workspace.
+    Errors act as breakpoints in this demo — open Problems to inspect them.</p></div>
+  <div class="tree-section"><div class="tree-section-head">Call Stack</div>
+    <p class="side-note">${analysis.functions.length
+      ? analysis.functions.slice(0, 5).map((f) => `${escapeHtml(f.name)} — ${escapeHtml(fileByPath(state.activePath).name)}:${f.line + 1}`).join("<br />")
+      : "No stack frames in the active file."}</p></div>`;
+}
+function extensionsHtml() {
+  const exts = [
+    ["intellicode", "Intellicode Hub", "Live complexity, call graph and diagnostics.", "#0078d4", "IH"],
+    ["prettier", "Prettier — Code formatter", "Format document on demand (Shift+Alt+F).", "#56b3b4", "Pr"],
+    ["eslint", "ESLint", "Problems panel diagnostics for JavaScript.", "#4b32c3", "ES"],
+    ["python", "Python", "Language support for pipeline/readings.py.", "#4b8bbe", "Py"],
+    ["gitlens", "GitLens", "Blame and history in Source Control.", "#e2432a", "GL"],
+  ];
+  return `<div class="side-pad"><input class="side-input" id="ext-search" type="text" placeholder="Search Extensions" aria-label="Search extensions" /></div>`
+    + exts.map(([id, name, desc, color, mono]) => `
+      <div class="ext-row" data-ext-name="${name.toLowerCase()}">
+        <div class="ext-ico" style="background:${color}">${mono}</div>
+        <div><h4>${name}</h4><p>${desc}</p>
+        <button type="button" class="vs-btn ${state.extensions[id] ? "secondary" : ""}" data-ext="${id}">
+          ${state.extensions[id] ? "Disable" : "Enable"}</button></div>
+      </div>`).join("")
+    + `<p class="side-note">Toggling an extension takes effect immediately — disable Intellicode and watch Problems clear.</p>`;
+}
+function metricsHtml() {
+  const a = analysis;
+  const file = fileByPath(state.activePath);
   const scores = simulatedScores(a);
-  $("gauges").innerHTML =
-    gauge("Health", scores.health)
-    + gauge("Maintainability", scores.maintainability)
-    + gauge("Simplicity", scores.complexity)
-    + gauge("Risk", scores.risk, true);
-
-  $("hero-stats").innerHTML = [
-    `${a.loc} lines of code`,
-    `${a.functions.length} functions`,
-    `avg complexity ${a.avgComplexity.toFixed(1)}`,
-    `${a.smells.length} smells`,
-    `health ${a.scores.health}/100`,
-  ].map((s) => `<span>${s}</span>`).join("");
-
+  const bar = (label, value, invert = false) => {
+    const good = invert ? value < 35 : value >= 70;
+    const mid = invert ? value < 60 : value >= 45;
+    const color = good ? "#89d185" : mid ? "#e2c08d" : "#f48771";
+    return `<div class="metric-bar"><div class="mb-head"><span>${label}</span><b>${value}</b></div>
+      <div class="mb-track"><div class="mb-fill" style="width:${value}%;background:${color}"></div></div></div>`;
+  };
   const rows = [
-    ["Language", a.language],
-    ["Lines (code / total)", `${a.loc} / ${a.totalLines}`],
+    ["File", file.name], ["Language", LANG_LABEL[a.language] || a.language],
+    ["Lines of code", `${a.loc} / ${a.totalLines}`],
     ["Comment ratio", `${Math.round(a.commentRatio * 100)}%`],
     ["Functions", a.functions.length],
     ["Avg function length", a.functions.length ? `${a.avgFnLength.toFixed(1)} lines` : "—"],
-    ["Cyclomatic complexity (avg / max)", `${a.avgComplexity.toFixed(1)} / ${a.maxComplexity}`],
-    ["Max nesting depth", a.nesting],
-    ["Imports", a.imports.length],
-    ["Call-graph edges", a.edges.length],
+    ["Complexity avg / max", `${a.avgComplexity.toFixed(1)} / ${a.maxComplexity}`],
+    ["Max nesting", a.nesting], ["Imports", a.imports.length],
+    ["Call-graph edges", a.edges.length], ["Problems", a.smells.length],
   ];
-  $("metrics").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
-
-  const chart = [...a.functions].sort((x, y) => y.complexity - x.complexity).slice(0, 8);
-  $("complexity-chart").innerHTML = chart.length ? chart.map((f) => {
-    const pct = Math.min(100, (f.complexity / Math.max(10, a.maxComplexity)) * 100);
-    const cls = f.complexity > 12 ? "bad" : f.complexity > 7 ? "warn" : "";
-    return `<div class="chart-row"><span class="name" title="${f.name}">${f.name}</span>
-      <span class="chart-bar"><i class="${cls}" style="width:${pct}%"></i></span>
-      <span>${f.complexity}</span></div>`;
-  }).join("") : `<p class="hint">No functions detected yet.</p>`;
-
-  renderGraph(a);
-  renderSmells(a);
-  renderReport(a);
-  renderGutter(a);
+  return `
+    <p class="side-note" style="padding-bottom:0">Health of <b>${escapeHtml(file.name)}</b>, live as you type.</p>
+    <div class="metric-bars">
+      ${bar("Health", scores.health)}${bar("Maintainability", scores.maintainability)}
+      ${bar("Simplicity", scores.complexity)}${bar("Risk", scores.risk, true)}
+    </div>
+    <div class="whatif">
+      <label><input type="checkbox" id="whatif-split" ${state.whatif.split ? "checked" : ""} />
+        <span>What if I split long functions?</span></label>
+      <label><input type="checkbox" id="whatif-nesting" ${state.whatif.nesting ? "checked" : ""} />
+        <span>What if I flatten nesting?</span></label>
+      ${scores.notes.length ? `<p class="side-note" style="padding:4px 0">${escapeHtml(scores.notes.join(" "))}</p>` : ""}
+    </div>
+    <div class="tree-section"><div class="tree-section-head">Call Graph</div>
+      <div class="graph-wrap" id="graph-wrap">${graphSvg(a)}</div></div>
+    <div class="tree-section"><div class="tree-section-head">Metrics</div>
+      <table class="kv-table">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${escapeHtml(String(v))}</td></tr>`).join("")}</table></div>
+    <div class="side-pad">
+      <button type="button" class="vs-btn block" id="export-json">Export report (JSON)</button>
+      <button type="button" class="vs-btn secondary block" id="export-md">Copy Markdown summary</button>
+    </div>`;
 }
-
-function renderGutter(a) {
-  const byLine = new Map();
-  for (const s of a.smells) {
-    const prev = byLine.get(s.line);
-    if (!prev || s.severity === "high") byLine.set(s.line, s.severity);
-  }
-  gutter.innerHTML = a.lines.map((_, i) => {
-    const sev = byLine.get(i);
-    const cls = sev === "high" ? "has-error" : sev ? "has-smell" : "";
-    return `<div class="${cls}">${i + 1}</div>`;
-  }).join("");
-  gutter.scrollTop = editor.scrollTop;
-}
-
-function renderSmells(a) {
-  $("smell-count").textContent = a.smells.length ? `${a.smells.length} found` : "clean";
-  $("smells").innerHTML = a.smells.length ? a.smells.map((s) => `
-    <li data-line="${s.line}" title="Jump to line ${s.line + 1}">
-      <span class="smell-line">L${s.line + 1}</span>
-      <span><span class="smell-title">${escapeHtml(s.title)}
-        <span class="sev sev-${s.severity}">${s.severity}</span></span><br/>
-      <span class="smell-detail">${escapeHtml(s.detail)}</span></span>
-    </li>`).join("")
-    : `<li class="clean">✨ No smells detected. Ship it.</li>`;
-  for (const li of $("smells").querySelectorAll("li[data-line]")) {
-    li.addEventListener("click", () => jumpToLine(Number(li.dataset.line)));
-  }
-}
-
-function renderGraph(a) {
+function graphSvg(a) {
   const fnNodes = a.functions.map((f) => ({
-    id: f.name, label: f.name, line: f.line, kind: "fn",
-    r: 16 + Math.min(20, f.complexity * 1.6),
-    color: f.complexity > 12 ? "var(--red)" : f.complexity > 7 ? "var(--amber)" : "var(--green)",
+    id: f.name, label: f.name, line: f.line,
+    r: 13 + Math.min(13, f.complexity * 1.3),
+    color: f.complexity > 12 ? "#f48771" : f.complexity > 7 ? "#e2c08d" : "#89d185",
   }));
   const depNodes = [...new Map(a.imports.map((i) => [i.name, i])).values()].map((i) => ({
-    id: `📦 ${i.name}`, label: i.name, line: i.line, kind: "dep", r: 13, color: "var(--cyan)",
+    id: i.name, label: i.name.split("/").pop(), line: i.line, r: 10, color: "#75beff",
   }));
   const nodes = [...fnNodes, ...depNodes];
-  if (!nodes.length) {
-    $("graph").innerHTML = `<p class="hint">Define a function or import something and the graph appears here.</p>`;
-    return;
-  }
-  const W = 640; const H = 380; const cx = W / 2; const cy = H / 2;
-  const ring = Math.min(cx, cy) - 70;
+  if (!nodes.length) return `<p class="side-note">Define a function or import something and the graph appears here.</p>`;
+  const W = 300; const H = 240; const cx = W / 2; const cy = H / 2;
+  const ring = Math.min(cx, cy) - 44;
   nodes.forEach((n, i) => {
     const angle = (i / nodes.length) * Math.PI * 2 - Math.PI / 2;
     n.x = nodes.length === 1 ? cx : cx + Math.cos(angle) * ring;
     n.y = nodes.length === 1 ? cy : cy + Math.sin(angle) * ring;
   });
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const edgeSvg = a.edges.filter((e) => byId.has(e.from) && byId.has(e.to)).map((e) => {
+  const edges = a.edges.filter((e) => byId.has(e.from) && byId.has(e.to)).map((e) => {
     const s = byId.get(e.from); const t = byId.get(e.to);
-    const mx = (s.x + t.x) / 2; const my = (s.y + t.y) / 2 - 26;
-    return `<path class="edge ${e.kind === "dep" ? "dep" : ""}" fill="none"
-      d="M${s.x},${s.y} Q${mx},${my} ${t.x},${t.y}" marker-end="url(#arrow)"/>`;
+    return `<line class="edge ${e.kind === "dep" ? "dep" : ""}" x1="${s.x}" y1="${s.y}" x2="${t.x}" y2="${t.y}" />`;
   }).join("");
-  const nodeSvg = nodes.map((n) => `
-    <g class="node" data-line="${n.line}" transform="translate(${n.x},${n.y})">
-      <circle r="${n.r}" fill="${n.color}" fill-opacity="0.28"></circle>
-      <text y="${n.r + 15}">${escapeHtml(n.label)}</text>
-    </g>`).join("");
-  $("graph").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Call graph with ${nodes.length} nodes">
-    <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="rgba(167,139,250,0.8)"/></marker></defs>
-    ${edgeSvg}${nodeSvg}</svg>`;
-  for (const g of $("graph").querySelectorAll(".node")) {
-    g.addEventListener("click", () => jumpToLine(Number(g.dataset.line)));
+  const circles = nodes.map((n) => `
+    <g class="node" data-jump="${n.line}" transform="translate(${n.x},${n.y})">
+      <circle r="${n.r}" fill="${n.color}" fill-opacity="0.3" stroke="${n.color}"></circle>
+      <text y="${n.r + 13}">${escapeHtml(n.label)}</text></g>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Call graph">${edges}${circles}</svg>`;
+}
+function wireSidebar(body) {
+  body.querySelectorAll("[data-open]").forEach((el) =>
+    el.addEventListener("click", () => openFile(el.dataset.open)));
+  body.querySelectorAll("[data-folder]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const dir = el.dataset.folder;
+      state.closedFolders.has(dir) ? state.closedFolders.delete(dir) : state.closedFolders.add(dir);
+      renderSidebar();
+    }));
+  body.querySelectorAll("[data-jump]").forEach((el) =>
+    el.addEventListener("click", () => jumpToLine(Number(el.dataset.jump))));
+  body.querySelectorAll("[data-section]").forEach((el) =>
+    el.addEventListener("click", () => {
+      if (el.dataset.section === "outline") { state.outlineOpen = !state.outlineOpen; renderSidebar(); }
+      if (el.dataset.section === "timeline") notify("Timeline", state.user ? `Signed in as ${state.user.name}.` : "Sign in from the account icon to personalise the workbench.", "info");
+      if (el.dataset.section === "workspace") { state.closedFolders.clear(); renderSidebar(); }
+    }));
+  const search = $("search-input");
+  if (search) {
+    search.addEventListener("input", () => {
+      state.searchQuery = search.value;
+      const pos = search.selectionStart;
+      renderSidebar();
+      const again = $("search-input");
+      if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+    });
   }
+  body.querySelectorAll("[data-open-line]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [path, line] = el.dataset.openLine.split(/:(?=\d+$)/);
+      openFile(path); jumpToLine(Number(line));
+    }));
+  body.querySelectorAll("[data-stage]").forEach((el) =>
+    el.addEventListener("click", () => { state.staged.add(el.dataset.stage); renderSidebar(); }));
+  body.querySelectorAll("[data-unstage]").forEach((el) =>
+    el.addEventListener("click", () => { state.staged.delete(el.dataset.unstage); renderSidebar(); }));
+  body.querySelectorAll("[data-discard]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const f = fileByPath(el.dataset.discard);
+      f.code = f.savedCode; f.dirty = false; state.staged.delete(f.path);
+      analyseAll(); renderAll(); notify("Changes discarded", f.path, "info");
+    }));
+  const commit = $("commit-btn");
+  if (commit) commit.addEventListener("click", doCommit);
+  const commitMsg = $("commit-msg");
+  if (commitMsg) commitMsg.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) doCommit();
+  });
+  const runA = $("run-analysis");
+  if (runA) runA.addEventListener("click", () => runAnalysis(true));
+  const runT = $("run-tests");
+  if (runT) runT.addEventListener("click", runTests);
+  const runD = $("run-debug");
+  if (runD) runD.addEventListener("click", () => {
+    setPanel("output", true);
+    logOutput(`[debug] Attaching to ${state.activePath}…`);
+    logOutput(`[debug] ${analysis.functions.length} function(s), health ${analysis.scores.health}/100, ${analysis.smells.length} problem(s).`);
+    logOutput("[debug] Session ended (demo).");
+  });
+  body.querySelectorAll("[data-ext]").forEach((el) =>
+    el.addEventListener("click", () => toggleExtension(el.dataset.ext)));
+  const extSearch = $("ext-search");
+  if (extSearch) extSearch.addEventListener("input", () => {
+    const q = extSearch.value.toLowerCase();
+    body.querySelectorAll(".ext-row").forEach((row) => {
+      row.style.display = row.dataset.extName.includes(q) ? "" : "none";
+    });
+  });
+  const ws = $("whatif-split"), wn = $("whatif-nesting");
+  if (ws) ws.addEventListener("change", () => { state.whatif.split = ws.checked; renderSidebar(); });
+  if (wn) wn.addEventListener("change", () => { state.whatif.nesting = wn.checked; renderSidebar(); });
+  const ej = $("export-json"), em = $("export-md");
+  if (ej) ej.addEventListener("click", exportReport);
+  if (em) em.addEventListener("click", copyMarkdown);
+}
+function doCommit() {
+  const staged = FILES.filter((f) => state.staged.has(f.path));
+  if (!staged.length) return;
+  const msg = ($("commit-msg")?.value || "").trim() || "Update from Intellicode Hub demo";
+  for (const f of staged) { f.savedCode = f.code; f.dirty = false; }
+  state.staged.clear();
+  logOutput(`[git] Committed ${staged.length} file(s): “${msg}”`);
+  notify("Commit created", `${staged.length} file(s) — ${msg}`, "success");
+  renderAll();
+}
+function toggleExtension(id) {
+  state.extensions[id] = !state.extensions[id];
+  const on = state.extensions[id];
+  logOutput(`[extensions] ${id} ${on ? "enabled" : "disabled"}.`);
+  if (id === "intellicode" && !on) notify("Intellicode disabled", "Diagnostics are paused. Re-enable to resume live analysis.", "warning");
+  if (id === "intellicode" && on) notify("Intellicode enabled", "Live diagnostics resumed.", "success");
+  renderAll();
+}
+function runAnalysis(announce = false) {
+  analyseAll();
+  const counts = problemCounts();
+  setPanel("output", true);
+  logOutput(`[intellicode] Analysed ${FILES.length} files — ${counts.errors} error(s), ${counts.warnings} warning(s).`);
+  for (const f of FILES) {
+    const a = allAnalysis[f.path];
+    logOutput(`  ${f.path}: health ${a.scores.health}/100, ${a.functions.length} function(s), ${a.smells.length} problem(s)`);
+  }
+  if (announce) notify("Analysis complete", `${counts.total} problem(s) across ${FILES.length} files.`, counts.errors ? "warning" : "success");
+  renderAll();
+}
+function runTests() {
+  setPanel("output", true);
+  logOutput("[test] Running workspace test suite (simulated)…");
+  const counts = problemCounts();
+  const suites = [
+    ["graph engine", true], ["heap ordering", true], ["api routes", true],
+    ["legacy orders", counts.errors === 0], ["pipeline outliers", true],
+  ];
+  for (const [name, pass] of suites) logOutput(`  ${pass ? "✓" : "✗"} ${name}`);
+  const passed = suites.filter(([, p]) => p).length;
+  logOutput(`[test] ${passed}/${suites.length} suites passed.`);
+  notify("Test run finished", `${passed}/${suites.length} suites passed.`, passed === suites.length ? "success" : "warning");
+}
+function exportReport() {
+  const blob = new Blob([JSON.stringify(reportObject(), null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "intellicode-analysis.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 500);
+  notify("Report exported", "intellicode-analysis.json", "success");
+}
+async function copyMarkdown() {
+  const a = analysis; const file = fileByPath(state.activePath);
+  const md = [
+    `## Intellicode Hub analysis — ${file.path}`,
+    `- Health **${a.scores.health}/100** · Maintainability ${a.scores.maintainability} · Risk ${a.scores.risk}`,
+    `- ${a.loc} LOC · ${a.functions.length} functions · avg complexity ${a.avgComplexity.toFixed(1)} · max nesting ${a.nesting}`,
+    ...a.smells.slice(0, 8).map((s) => `- L${s.line + 1} [${s.severity}] ${s.title}`),
+  ].join("\n");
+  try { await navigator.clipboard.writeText(md); notify("Copied", "Markdown summary is on your clipboard.", "success"); }
+  catch { notify("Copy failed", "Clipboard is unavailable in this context.", "error"); }
 }
 
-function reportObject(a) {
-  return {
-    tool: "intellicode-hub-demo",
-    language: a.language,
-    loc: a.loc,
-    scores: a.scores,
-    metrics: {
-      functions: a.functions.length,
-      avgComplexity: Number(a.avgComplexity.toFixed(2)),
-      maxComplexity: a.maxComplexity,
-      maxNesting: a.nesting,
-      imports: a.imports.map((i) => i.name),
-    },
-    functions: a.functions.map((f) => ({
-      name: f.name, line: f.line + 1, length: f.length, complexity: f.complexity,
-    })),
-    smells: a.smells.map((s) => ({ line: s.line + 1, severity: s.severity, title: s.title })),
-  };
+/* ───────────────────────── tabs / breadcrumbs / editor ───────────────────────── */
+const SPECIAL_TABS = {
+  settings: { label: "Settings", ico: "gear" },
+  profile: { label: "Profile", ico: "account" },
+  "auth-signin": { label: "Sign in", ico: "account" },
+  "auth-signup": { label: "Sign up", ico: "account" },
+  "auth-forgot": { label: "Reset password", ico: "account" },
+};
+function renderTabs() {
+  const tabs = state.openTabs.map((path) => {
+    const f = fileByPath(path);
+    const active = path === state.activePath && !state.specialTab;
+    return `<button type="button" role="tab" class="tab ${active ? "active" : ""}" data-tab="${path}" title="${path}">
+      ${fileIcon(f)}<span>${escapeHtml(f.name)}</span>
+      <span class="tab-close ${f.dirty ? "has-dirty" : ""}" data-close-tab="${path}" title="${f.dirty ? "Unsaved changes — click to close" : "Close"}">
+        ${f.dirty ? '<span class="dirty-dot"></span>' : "×"}</span></button>`;
+  });
+  if (state.specialTab) {
+    const s = SPECIAL_TABS[state.specialTab];
+    tabs.push(`<button type="button" role="tab" class="tab active" data-tab="__special">
+      ${icon(s.ico)}<span>${s.label}</span>
+      <span class="tab-close" data-close-special="1" title="Close">×</span></button>`);
+  }
+  $("tabs").innerHTML = tabs.join("");
+  $("tabs").querySelectorAll("[data-tab]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("[data-close-tab]") || e.target.closest("[data-close-special]")) return;
+      if (el.dataset.tab === "__special") return;
+      openFile(el.dataset.tab);
+    });
+  });
+  $("tabs").querySelectorAll("[data-close-tab]").forEach((el) =>
+    el.addEventListener("click", (e) => { e.stopPropagation(); closeTab(el.dataset.closeTab); }));
+  const cs = $("tabs").querySelector("[data-close-special]");
+  if (cs) cs.addEventListener("click", closeSpecial);
+}
+function openFile(path) {
+  if (!state.openTabs.includes(path)) state.openTabs.push(path);
+  state.activePath = path;
+  state.specialTab = null;
+  analysis = allAnalysis[path] || analyse(fileByPath(path).code, fileByPath(path).language);
+  renderAll();
+}
+function closeTab(path) {
+  const f = fileByPath(path);
+  if (f.dirty) notify("Unsaved changes", `${f.name} has unsaved changes — kept in the workspace, marked dirty in Explorer.`, "warning",
+    { label: "Save now", run: () => saveFile(path) });
+  state.openTabs = state.openTabs.filter((p) => p !== path);
+  if (!state.openTabs.length) state.openTabs = ["README.md"];
+  if (state.activePath === path) state.activePath = state.openTabs[state.openTabs.length - 1];
+  analysis = allAnalysis[state.activePath];
+  renderAll();
+}
+function openSpecial(kind) {
+  state.specialTab = kind;
+  renderAll();
+}
+function closeSpecial() {
+  state.specialTab = null;
+  renderAll();
+}
+function saveFile(path = state.activePath) {
+  const f = fileByPath(path);
+  f.savedCode = f.code; f.dirty = false;
+  logOutput(`[files] Saved ${f.path}`);
+  notify("Saved", f.path, "success");
+  renderAll();
+}
+function renderBreadcrumbs() {
+  const bc = $("breadcrumbs");
+  if (state.specialTab) {
+    bc.innerHTML = `<button type="button" data-crumb="root">intellicode-hub</button><span class="sep">›</span>
+      <span>${SPECIAL_TABS[state.specialTab].label}</span>`;
+  } else {
+    const f = fileByPath(state.activePath);
+    const parts = f.path.split("/");
+    const fn = currentFunction();
+    bc.innerHTML = parts.map((part, i) =>
+      `${i ? '<span class="sep">›</span>' : ""}<button type="button" data-crumb="${i}">${escapeHtml(part)}</button>`).join("")
+      + (fn ? `<span class="sep">›</span><button type="button" data-crumb-fn="${fn.line}">${escapeHtml(fn.name)}</button>` : "");
+  }
+  bc.querySelectorAll("[data-crumb]").forEach((el) =>
+    el.addEventListener("click", () => { setView("explorer"); if (!state.sidebarOpen) setView("explorer"); }));
+  bc.querySelectorAll("[data-crumb-fn]").forEach((el) =>
+    el.addEventListener("click", () => jumpToLine(Number(el.dataset.crumbFn))));
+}
+function cursorLineCol() {
+  const ed = $("editor");
+  const upTo = ed.value.slice(0, ed.selectionStart || 0);
+  return { line: upTo.split("\n").length, col: upTo.length - upTo.lastIndexOf("\n") };
+}
+function currentFunction() {
+  if (!analysis) return null;
+  const { line } = cursorLineCol();
+  return analysis.functions.find((fn) => line - 1 >= fn.line && line - 1 <= fn.endLine) || null;
 }
 
-function renderReport(a) {
-  $("report-preview").textContent = JSON.stringify(reportObject(a), null, 2);
-}
+function renderEditor() {
+  const pane = $("editor-pane");
+  const split = $("split-pane");
+  // Special pages replace the editor surface.
+  let special = document.querySelector(".special-surface");
+  if (state.specialTab) {
+    pane.style.display = "none";
+    if (split) split.hidden = true;
+    if (!special) {
+      special = document.createElement("div");
+      special.className = "special-surface";
+      special.style.cssText = "flex:1;display:flex;min-height:0;";
+      $("editor-split").appendChild(special);
+    }
+    special.style.display = "flex";
+    special.innerHTML = specialHtml(state.specialTab);
+    wireSpecial(special);
+    return;
+  }
+  pane.style.display = "";
+  if (special) special.style.display = "none";
+  if (split) split.hidden = !state.splitOpen;
 
+  const f = fileByPath(state.activePath);
+  const ed = $("editor");
+  if (ed.value !== f.code) {
+    ed.value = f.code;
+    if (document.activeElement !== ed) { try { ed.setSelectionRange(0, 0); } catch { /* ignore */ } }
+    ed.scrollTop = 0; ed.scrollLeft = 0;
+  }
+  $("highlight-code").innerHTML = highlight(f.code, f.language);
+  renderGutter();
+  if (state.splitOpen) {
+    $("split-title").textContent = `${f.path} (preview)`;
+    $("split-code").innerHTML = highlight(f.code, f.language);
+  }
+  syncScroll(); drawMinimap();
+}
+function renderGutter() {
+  const a = analysis;
+  const byLine = new Map();
+  if (state.extensions.intellicode) {
+    for (const s of a.smells) {
+      const prev = byLine.get(s.line);
+      if (!prev || s.severity === "high") byLine.set(s.line, s);
+    }
+  }
+  const { line: cur } = cursorLineCol();
+  $("gutter").innerHTML = a.lines.map((_, i) => {
+    const s = byLine.get(i);
+    const diag = s ? `<button type="button" class="diag ${s.severity === "high" ? "error" : "warning"}"
+      data-diag="${i}" title="${escapeHtml(s.title)} (line ${i + 1})"></button>` : "";
+    return `<div class="${i + 1 === cur ? "current" : ""}">${diag}${i + 1}</div>`;
+  }).join("");
+  $("gutter").querySelectorAll("[data-diag]").forEach((el) =>
+    el.addEventListener("click", () => { setPanel("problems", true); jumpToLine(Number(el.dataset.diag)); }));
+  $("gutter").scrollTop = $("editor").scrollTop;
+}
+function syncScroll() {
+  const ed = $("editor");
+  if (!ed) return;
+  const pre = document.querySelector(".highlight");
+  if (pre) { pre.scrollTop = ed.scrollTop; pre.scrollLeft = ed.scrollLeft; }
+  const gutter = $("gutter");
+  if (gutter) gutter.scrollTop = ed.scrollTop;
+  drawMinimap();
+}
 function jumpToLine(line) {
-  const lines = editor.value.split("\n");
+  if (state.specialTab) state.specialTab = null;
+  renderAll();
+  const ed = $("editor");
+  const lines = ed.value.split("\n");
   const pos = lines.slice(0, line).reduce((s, l) => s + l.length + 1, 0);
-  editor.focus();
-  editor.setSelectionRange(pos, pos + (lines[line]?.length || 0));
-  editor.scrollTop = Math.max(0, line * 21 - 120);
-  syncScroll();
-  updateCursor();
+  ed.focus();
+  try { ed.setSelectionRange(pos, pos + (lines[line]?.length || 0)); } catch { /* jsdom */ }
+  const lineHeight = state.prefs.fontSize * 1.55;
+  ed.scrollTop = Math.max(0, line * lineHeight - 140);
+  syncScroll(); renderStatus(); renderBreadcrumbs(); renderGutter();
+}
+function drawMinimap() {
+  const canvas = $("minimap");
+  if (!canvas || canvas.hidden || !analysis) return;
+  let ctx = null;
+  try { ctx = canvas.getContext && canvas.getContext("2d"); } catch { ctx = null; }
+  if (!ctx) return;
+  const width = canvas.width;
+  const height = canvas.clientHeight || 600;
+  if (canvas.height !== height) canvas.height = height;
+  const dark = state.prefs.theme === "dark";
+  ctx.fillStyle = dark ? "#1e1e1e" : "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  const lines = analysis.lines;
+  const lineH = Math.max(2, Math.min(5, height / Math.max(lines.length, 1)));
+  const diagLines = new Map(analysis.smells.map((s) => [s.line, s.severity]));
+  lines.forEach((line, i) => {
+    const y = i * lineH;
+    if (y > height) return;
+    const trimmed = line.trimStart();
+    if (!trimmed) return;
+    const indent = Math.min(28, (line.length - trimmed.length) * 2);
+    const w = Math.min(width - indent - 6, trimmed.length * 1.15);
+    ctx.fillStyle = diagLines.has(i)
+      ? (diagLines.get(i) === "high" ? "rgba(244,135,113,.9)" : "rgba(204,167,0,.85)")
+      : /^\s*(\/\/|#)/.test(line) ? (dark ? "rgba(106,153,85,.75)" : "rgba(0,128,0,.6)")
+      : dark ? "rgba(212,212,212,.55)" : "rgba(0,0,0,.45)";
+    ctx.fillRect(4 + indent, y, Math.max(3, w), Math.max(1.4, lineH - 1.4));
+  });
+  const ed = $("editor");
+  const total = Math.max(1, lines.length * state.prefs.fontSize * 1.55);
+  const viewH = Math.max(24, (ed.clientHeight / total) * lines.length * lineH);
+  const viewY = (ed.scrollTop / total) * lines.length * lineH;
+  ctx.fillStyle = dark ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.08)";
+  ctx.fillRect(0, viewY, width, viewH);
+  ctx.strokeStyle = dark ? "rgba(255,255,255,.25)" : "rgba(0,0,0,.2)";
+  ctx.strokeRect(0.5, viewY + 0.5, width - 1, viewH - 1);
 }
 
-/* ------------------------- local AI-style engine ------------------------ */
-function localAi(kind, a) {
-  const top = [...a.functions].sort((x, y) => y.complexity - x.complexity)[0];
-  const fnList = a.functions.map((f) => `${f.name} (L${f.line + 1}, complexity ${f.complexity})`).join(", ");
-  if (kind === "explain") {
-    return [
-      `This ${a.language} snippet is ${a.loc} lines with ${a.functions.length} function(s)`
-        + (a.imports.length ? `, importing ${a.imports.map((i) => i.name).join(", ")}` : "") + ".",
-      a.functions.length ? `Functions: ${fnList}.` : "No functions detected — this reads as top-level script code.",
-      top ? `The centre of gravity is ${top.name}: ${top.length} lines, cyclomatic complexity ${top.complexity}, `
-        + `called from ${a.edges.filter((e) => e.to === top.name).length} place(s) in this snippet.` : "",
-      `Health ${a.scores.health}/100, maintainability ${a.scores.maintainability}/100, risk ${a.scores.risk}/100. `
-        + (a.smells.length
-          ? `Top issue: ${a.smells[0].title} (line ${a.smells[0].line + 1}).`
-          : "No smells flagged — structure looks clean."),
-      "",
-      "— local demo engine. Connect a backend for full model explanations.",
-    ].filter(Boolean).join("\n");
+/* ───────────────────────── panel ───────────────────────── */
+const PANEL_TABS = [
+  ["problems", "Problems"], ["output", "Output"], ["terminal", "Terminal"], ["debug", "Debug Console"],
+];
+function setPanel(tab, open = true) {
+  state.panelTab = tab;
+  state.panelOpen = open;
+  state.prefs.panelOpen = open;
+  savePrefs();
+  renderPanel(); renderStatus();
+}
+function renderPanel() {
+  const panel = $("panel");
+  panel.hidden = !state.panelOpen;
+  panel.classList.toggle("maximized", state.panelMax);
+  $("sash-panel").style.display = state.panelOpen ? "" : "none";
+  const counts = problemCounts();
+  $("panel-tabs").innerHTML = PANEL_TABS.map(([id, label]) => `
+    <button type="button" role="tab" class="panel-tab ${state.panelTab === id ? "active" : ""}" data-panel-tab="${id}">
+      ${label}${id === "problems" && counts.total ? `<span class="count">${counts.total}</span>` : ""}</button>`).join("");
+  $("panel-tabs").querySelectorAll("[data-panel-tab]").forEach((el) =>
+    el.addEventListener("click", () => setPanel(el.dataset.panelTab, true)));
+  const body = $("panel-body");
+  if (state.panelTab === "problems") body.innerHTML = problemsHtml();
+  else if (state.panelTab === "output") {
+    body.innerHTML = `<div class="output-log">${state.output.map((o) =>
+      `<div><span class="ts">[${o.ts}]</span> ${escapeHtml(o.message)}</div>`).join("") || "No output yet. Run Analysis from the Run view."}</div>`;
+  } else if (state.panelTab === "terminal") {
+    body.innerHTML = `<div class="terminal-body">${state.terminal.map((l) => `<div>${l}</div>`).join("")}</div>
+      <div class="terminal-input-row"><span class="prompt">bekalu@intellicode:~/intellicode-hub$</span>
+      <input id="terminal-input" type="text" autocomplete="off" aria-label="Terminal input" placeholder="type 'help'" /></div>`;
+    const input = $("terminal-input");
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { runTerminal(input.value); }
+    });
+  } else {
+    body.innerHTML = `<div class="output-log">${state.output.filter((o) => o.message.includes("[debug]"))
+      .map((o) => `<div><span class="ts">[${o.ts}]</span> ${escapeHtml(o.message)}</div>`).join("")
+      || "Debug Console is idle. Use Run and Debug → Debug Current File."}</div>`;
   }
-  if (kind === "complete") {
-    const lastFn = a.functions[a.functions.length - 1];
-    const stub = a.language === "python"
-      ? `\n\ndef ${lastFn ? lastFn.name + "_tests" : "main"}():\n    # TODO: cover the happy path and one failure path\n    assert True\n`
-      : `\n\n// Suggested next step: guard the inputs, then cover ${top ? top.name : "the main flow"} with a test.\n`
-        + `export function validateInput(input) {\n  if (input == null) throw new TypeError("input is required");\n  return input;\n}\n`;
-    return `Suggested continuation (local heuristic):${stub}`;
+  body.querySelectorAll("[data-problem]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [path, line] = el.dataset.problem.split(/:(?=\d+$)/);
+      openFile(path); jumpToLine(Number(line));
+    }));
+  body.scrollTop = body.scrollHeight;
+}
+function problemsHtml() {
+  if (!state.extensions.intellicode) {
+    return `<p class="panel-empty">Intellicode extension is disabled — diagnostics paused.
+      <button type="button" class="vs-btn secondary" id="reenable">Re-enable</button></p>`;
   }
-  if (kind === "refactor") {
-    const steps = [];
-    for (const f of a.functions.filter((x) => x.length > 25)) {
-      steps.push(`1. Split ${f.name} (${f.length} lines) — extract its branches into named helpers.`);
+  const problems = allProblems();
+  if (!problems.length) return `<p class="panel-empty">No problems have been detected in the workspace.</p>`;
+  const html = problems.map((p) => `
+    <button type="button" class="problem-row" data-problem="${p.path}:${p.line}" title="${escapeHtml(p.detail)}">
+      <span class="p-ico ${p.severity === "high" ? "error" : "warning"}">${icon(p.severity === "high" ? "error" : "warning")}</span>
+      <span>${escapeHtml(p.title)} <span class="p-src">intellicode(${p.code})</span></span>
+      <span class="p-loc">${escapeHtml(fileByPath(p.path).name)} [Ln ${p.line + 1}, Col 1]</span>
+    </button>`).join("");
+  setTimeout(() => {
+    const btn = $("reenable");
+    if (btn) btn.addEventListener("click", () => toggleExtension("intellicode"));
+  }, 0);
+  return html;
+}
+function runTerminal(raw) {
+  const cmd = raw.trim();
+  state.terminal.push(`<span class="prompt">bekalu@intellicode:~/intellicode-hub$</span> ${escapeHtml(cmd)}`);
+  const [name, ...args] = cmd.split(/\s+/);
+  const out = (s) => state.terminal.push(escapeHtml(s));
+  const file = fileByPath(state.activePath);
+  switch ((name || "").toLowerCase()) {
+    case "": break;
+    case "help":
+      out("Commands: analyze · health · problems · files · open <file> · theme dark|light ·");
+      out("          graph · export · whoami · signin · settings · clear · echo <text>");
+      break;
+    case "analyze": runAnalysis(false); out(`Analysed ${FILES.length} files. See Output.`); break;
+    case "health": out(`${file.name}: health ${analysis.scores.health}/100, maintainability ${analysis.scores.maintainability}, risk ${analysis.scores.risk}`); break;
+    case "problems": {
+      const c = problemCounts();
+      out(`${c.errors} error(s), ${c.warnings} warning(s) across the workspace.`);
+      setPanel("problems", true);
+      break;
     }
-    if (a.nesting > 3) steps.push(`${steps.length + 1}. Flatten nesting (currently ${a.nesting} levels) with guard clauses / early returns.`);
-    for (const s of a.smells.filter((x) => x.severity === "high").slice(0, 3)) {
-      steps.push(`${steps.length + 1}. Fix line ${s.line + 1}: ${s.title}. ${s.detail}`);
+    case "files": case "ls": FILES.forEach((f) => out(`  ${f.path}${f.dirty ? "  (modified)" : ""}`)); break;
+    case "open": {
+      const target = FILES.find((f) => f.path === args[0] || f.name === args[0]);
+      if (target) { openFile(target.path); out(`Opened ${target.path}`); }
+      else out(`open: no such file: ${args[0] || ""} — try 'files'`);
+      break;
     }
-    if (!steps.length) steps.push("Nothing urgent — structure is healthy. Next lever: tests around the highest-complexity function.");
-    return `Refactor plan, in impact order:\n${steps.join("\n")}`;
+    case "theme":
+      if (args[0] === "dark" || args[0] === "light") { setTheme(args[0]); out(`Theme: ${args[0] === "dark" ? "Dark+" : "Light+"}`); }
+      else out("usage: theme dark|light");
+      break;
+    case "graph": setView("metrics"); if (!state.sidebarOpen) setView("metrics"); out("Call graph is in the Intellicode sidebar."); break;
+    case "export": exportReport(); out("Report exported as JSON."); break;
+    case "whoami": out(state.user ? `${state.user.name} <${state.user.email}>` : "Not signed in. Run 'signin'."); break;
+    case "signin": openSpecial(state.user ? "profile" : "auth-signin"); out(state.user ? "Already signed in — opened Profile." : "Opened Sign in."); break;
+    case "settings": openSpecial("settings"); out("Opened Settings."); break;
+    case "clear": state.terminal = []; break;
+    case "echo": out(args.join(" ")); break;
+    case "npm": out("npm is simulated here — try 'analyze' or Run and Debug → Run Test Suite."); break;
+    default: out(`command not found: ${name} — type 'help'`);
   }
-  // tests
-  const ideas = a.functions.slice(0, 5).flatMap((f) => [
-    `• ${f.name}: happy path with typical input`,
-    `• ${f.name}: empty / boundary input`,
-    ...(f.complexity > 7 ? [`• ${f.name}: one test per branch (complexity ${f.complexity})`] : []),
-  ]);
-  return `Test ideas generated from the call graph:\n${ideas.join("\n") || "• Add a smoke test for the entry point."}`;
+  renderPanel();
+  const input = $("terminal-input");
+  if (input) input.focus();
 }
 
-async function runAi(kind) {
-  const out = $("ai-output");
-  out.innerHTML = `<span class="caret">Thinking</span>`;
-  let text = null;
-  let mode = "local demo engine";
+/* ───────────────────────── status bar ───────────────────────── */
+function renderStatus() {
+  const counts = problemCounts();
+  const dirty = FILES.filter((f) => f.dirty).length;
+  const { line, col } = cursorLineCol();
+  const f = fileByPath(state.activePath);
+  $("statusbar").innerHTML = `
+    <button type="button" data-status="branch" title="Source Control">${icon("branch")} main${dirty ? "*" : ""}</button>
+    <button type="button" data-status="sync" title="Synchronize Changes">${icon("sync")}${dirty ? ` ${dirty}↓` : ""}</button>
+    <button type="button" data-status="problems" title="Problems">
+      ${icon("error")} ${counts.errors} ${icon("warning")} ${counts.warnings}</button>
+    <button type="button" data-status="health" title="Intellicode health — open Metrics">
+      ${icon("graph")} Health ${analysis ? analysis.scores.health : "—"}</button>
+    <span class="spacer"></span>
+    <button type="button" data-status="cursor" title="Go to Line/Column">Ln ${line}, Col ${col}</button>
+    <button type="button" data-status="indent" title="Select Indentation">Spaces: ${state.prefs.tabSize}</button>
+    <button type="button" data-status="encoding" title="Select Encoding">UTF-8</button>
+    <button type="button" data-status="eol" title="Select End of Line Sequence">LF</button>
+    <button type="button" data-status="language" title="Select Language Mode">${LANG_LABEL[f.language] || f.language}</button>
+    <button type="button" data-status="backend" title="Backend connection">
+      ${state.apiBase ? "● backend live" : "○ local engine"}</button>
+    <button type="button" data-status="bell" title="Notifications">${icon("bell")}${state.notifications.length ? ` ${state.notifications.length}` : ""}</button>`;
+  $("statusbar").querySelectorAll("[data-status]").forEach((el) =>
+    el.addEventListener("click", () => statusAction(el.dataset.status)));
+  const stats = $("hero-stats");
+  if (stats && analysis) {
+    stats.innerHTML = [
+      `<span><b>${FILES.length}</b> files in workspace</span>`,
+      `<span><b>${counts.total}</b> live diagnostics</span>`,
+      `<span>health <b>${analysis.scores.health}/100</b> in ${escapeHtml(f.name)}</span>`,
+      `<span><b>${state.user ? escapeHtml(state.user.name.split(" ")[0]) : "Guest"}</b> session</span>`,
+    ].join("");
+  }
+}
+function statusAction(action) {
+  if (action === "branch" || action === "sync") { setView("scm"); if (!state.sidebarOpen) setView("scm"); }
+  if (action === "problems") setPanel("problems", true);
+  if (action === "health") { setView("metrics"); if (!state.sidebarOpen) setView("metrics"); }
+  if (action === "cursor") openPalette("goto-line");
+  if (action === "indent") {
+    state.prefs.tabSize = state.prefs.tabSize === 2 ? 4 : 2;
+    applyPrefs(); renderStatus();
+    notify("Indentation", `Tab size is now ${state.prefs.tabSize} spaces.`, "info");
+  }
+  if (action === "encoding") notify("Encoding", "UTF-8 is the only encoding this demo writes.", "info");
+  if (action === "eol") notify("End of line", "LF — Unix line endings everywhere.", "info");
+  if (action === "language") {
+    const f = fileByPath(state.activePath);
+    f.language = f.language === "javascript" ? "python" : "javascript";
+    analyseAll(); renderAll();
+    notify("Language mode", `${f.name} is now treated as ${LANG_LABEL[f.language]}.`, "info");
+  }
+  if (action === "backend") openBackendDialog();
+  if (action === "bell") {
+    if (state.notifications.length) notify("Notifications", state.notifications.map((n) => n.title).join(" · "), "info");
+    else notify("No new notifications", "You're all caught up.", "success");
+  }
+}
+function setTheme(theme) {
+  state.prefs.theme = theme;
+  applyPrefs(); renderAll();
+}
 
-  if (apiBase) {
+/* ───────────────────────── chat ───────────────────────── */
+const chatLog = [];
+function renderChat() {
+  const box = $("chat-messages");
+  if (!chatLog.length) {
+    box.innerHTML = `<div class="chat-msg"><div class="who">Intellicode</div>
+      <div>Ask about the open file, or use an action below. Select code first and
+      Explain / Refactor will focus on your selection.</div></div>`;
+    return;
+  }
+  box.innerHTML = chatLog.map((m) => `
+    <div class="chat-msg ${m.role}"><div class="who">${m.role === "user" ? escapeHtml(state.user ? state.user.name.split(" ")[0] : "You") : "Intellicode"}</div>
+    <div>${escapeHtml(m.text)}</div></div>`).join("");
+  box.scrollTop = box.scrollHeight;
+}
+function toggleChat(open = !state.chatOpen) {
+  state.chatOpen = open;
+  state.prefs.chatOpen = open;
+  savePrefs();
+  $("chatbar").hidden = !open;
+  $("sash-chat").hidden = !open;
+  $("layout-chat").classList.toggle("active", open);
+  if (open) renderChat();
+}
+async function runAi(kind, question = "") {
+  toggleChat(true);
+  const file = fileByPath(state.activePath);
+  const ed = $("editor");
+  const selection = ed.value.slice(ed.selectionStart || 0, ed.selectionEnd || 0).trim();
+  const label = question || { explain: "Explain this code", refactor: "Plan a refactor", tests: "Write tests", complete: "Complete this code" }[kind];
+  chatLog.push({ role: "user", text: label + (selection && !question ? ` (selection, ${selection.split("\n").length} lines)` : "") });
+  chatLog.push({ role: "assistant", text: "Analysing…" });
+  renderChat();
+  let text = null; let mode = "local engine";
+  if (state.apiBase && kind !== "ask") {
     try {
-      const endpoint = kind === "complete" ? "/ai/complete" : "/ai/explain";
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(`${apiBase}${endpoint}`, {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json",
-          ...(apiToken ? { Authorization: `Bearer ${apiToken}` } : {}),
-        },
-        body: JSON.stringify({ code: editor.value }),
+      const res = await fetch(`${state.apiBase}${kind === "complete" ? "/ai/complete" : "/ai/explain"}`, {
+        method: "POST", signal: controller.signal,
+        headers: { "Content-Type": "application/json", ...(state.apiToken ? { Authorization: `Bearer ${state.apiToken}` } : {}) },
+        body: JSON.stringify({ code: selection || file.code }),
       });
       clearTimeout(timeout);
-      if (!res.ok) throw new Error(`backend ${res.status}`);
+      if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
       text = data.explanation || data.completion || data.result || JSON.stringify(data, null, 2);
       mode = "live backend";
-    } catch {
-      text = null; // graceful fallback below
-    }
+    } catch { text = null; }
   }
-  if (!text) text = localAi(kind, analysis);
-  $("ai-mode").textContent = mode === "live backend" ? "live backend" : "demo mode · local engine";
-  $("ai-mode").className = `pill ${mode === "live backend" ? "pill-live" : "pill-local"}`;
+  if (!text) text = kind === "ask" ? answerQuestion(question) : localAi(kind, analysis, file, selection);
+  chatLog[chatLog.length - 1] = { role: "assistant", text };
+  $("chat-note").textContent = mode === "live backend"
+    ? "Live backend · responses from your deployed API"
+    : "Local analysis engine · no code leaves your browser";
+  renderChat();
+}
 
-  // Typewriter render (respecting reduced-motion).
-  clearInterval(aiTimer);
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    out.textContent = text;
+/* ───────────────────────── auth + profile + settings pages ───────────────────────── */
+const VSCODE_MARK = `<svg width="52" height="52" viewBox="0 0 32 32" aria-hidden="true"><path fill="#0078d4" d="M23.5 2 10 12.5 5.6 9.2a1.6 1.6 0 0 0-2.6 1.3v11a1.6 1.6 0 0 0 2.6 1.3L10 19.5 23.5 30a1.7 1.7 0 0 0 2.7-1.4V3.4A1.7 1.7 0 0 0 23.5 2Z"/></svg>`;
+function authField(id, label, type, placeholder, autocomplete) {
+  const isPw = type === "password";
+  return `<div class="auth-field">
+    <label for="${id}">${label}</label>
+    <div class="field-wrap">
+      <input id="${id}" type="${type}" placeholder="${placeholder}" autocomplete="${autocomplete}" />
+      ${isPw ? `<button type="button" class="eye" data-eye="${id}" title="Show password" aria-label="Show password">${icon("eye")}</button>` : ""}
+    </div>
+    ${id === "auth-password" && placeholder.includes("8+") ? '<div class="strength"><i id="pw-strength"></i></div>' : ""}
+    <div class="field-error" id="${id}-error"></div>
+  </div>`;
+}
+function specialHtml(kind) {
+  if (kind === "settings") return settingsHtml();
+  if (kind === "profile") return profileHtml();
+  if (kind === "auth-signup") {
+    return `<div class="auth-page"><div class="auth-card">
+      <div class="auth-mark">${VSCODE_MARK}</div>
+      <h2>Create your account</h2>
+      <p class="auth-sub">One account for the workbench, your preferences,<br />and your profile across Intellicode Hub.</p>
+      <form id="auth-form" novalidate>
+        ${authField("auth-name", "Full name", "text", "Ada Lovelace", "name")}
+        ${authField("auth-email", "Email", "email", "you@example.com", "email")}
+        ${authField("auth-password", "Password", "password", "8+ characters", "new-password")}
+        ${authField("auth-confirm", "Confirm password", "password", "Repeat your password", "new-password")}
+        <div class="auth-row"><label><input type="checkbox" id="auth-remember" checked /> Remember me</label></div>
+        <button type="submit" class="auth-submit" id="auth-submit">Create account</button>
+      </form>
+      <p class="auth-switch">Already have an account? <button type="button" data-auth-nav="auth-signin">Sign in</button></p>
+      <p class="auth-note">Demo account store — credentials stay in this browser's local storage<br />and are never sent anywhere.</p>
+    </div></div>`;
+  }
+  if (kind === "auth-forgot") {
+    return `<div class="auth-page"><div class="auth-card">
+      <div class="auth-mark">${VSCODE_MARK}</div>
+      <h2>Reset your password</h2>
+      <p class="auth-sub">Enter the email on your account and choose a new password.<br />In production this arrives as a signed reset link.</p>
+      <form id="auth-form" novalidate>
+        ${authField("auth-email", "Email", "email", "you@example.com", "email")}
+        ${authField("auth-password", "New password", "password", "8+ characters", "new-password")}
+        <button type="submit" class="auth-submit" id="auth-submit">Reset password</button>
+      </form>
+      <p class="auth-switch">Remembered it? <button type="button" data-auth-nav="auth-signin">Sign in</button></p>
+    </div></div>`;
+  }
+  return `<div class="auth-page"><div class="auth-card">
+    <div class="auth-mark">${VSCODE_MARK}</div>
+    <h2>Sign in to Intellicode Hub</h2>
+    <p class="auth-sub">Your workbench, preferences and profile,<br />exactly as you left them.</p>
+    <form id="auth-form" novalidate>
+      ${authField("auth-email", "Email", "email", "you@example.com", "email")}
+      ${authField("auth-password", "Password", "password", "Your password", "current-password")}
+      <div class="auth-row">
+        <label><input type="checkbox" id="auth-remember" checked /> Remember me</label>
+        <button type="button" data-auth-nav="auth-forgot">Forgot password?</button>
+      </div>
+      <button type="submit" class="auth-submit" id="auth-submit">Sign in</button>
+    </form>
+    <p class="auth-switch">New to Intellicode Hub? <button type="button" data-auth-nav="auth-signup">Create an account</button></p>
+    <p class="auth-note">Demo account store — credentials stay in this browser's local storage<br />and are never sent anywhere.</p>
+  </div></div>`;
+}
+function profileHtml() {
+  const u = state.user;
+  if (!u) return specialHtml("auth-signin");
+  const dirty = FILES.filter((f) => f.dirty).length;
+  return `<div class="settings-page">
+    <h2>Profile</h2>
+    <p class="sub">Signed in as ${escapeHtml(u.email)} · member since ${escapeHtml(u.createdAt || "today")}</p>
+    <div class="settings-group">
+      <h3>Identity</h3>
+      <p class="group-sub">How you appear in the workbench and chat.</p>
+      <div class="setting-row">
+        <div class="avatar-editor">
+          <span class="avatar" id="profile-avatar" style="background:${u.color}">${escapeHtml(initialsOf(u.name))}</span>
+          <div>
+            <div class="s-label">Avatar</div>
+            <div class="s-desc">Initials on a colour of your choice.</div>
+            <div class="swatches">${AVATAR_COLORS.map((c) =>
+              `<button type="button" class="swatch ${c === u.color ? "selected" : ""}" data-swatch="${c}"
+                style="background:${c}" title="Avatar colour ${c}" aria-label="Avatar colour ${c}"></button>`).join("")}</div>
+          </div>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="s-label">Display name</div>
+        <div class="s-desc">Shown in chat, notifications and the account menu.</div>
+        <input type="text" id="profile-name" value="${escapeHtml(u.name)}" />
+      </div>
+      <div class="setting-row">
+        <div class="s-label">Email</div>
+        <div class="s-desc">Your sign-in identity. Changing it moves your account.</div>
+        <input type="email" id="profile-email" value="${escapeHtml(u.email)}" />
+      </div>
+      <div class="setting-row">
+        <button type="button" class="vs-btn" id="profile-save">Save profile</button>
+        <button type="button" class="vs-btn secondary" id="profile-settings">Editor settings</button>
+        <button type="button" class="vs-btn secondary" id="profile-signout">Sign out</button>
+      </div>
+    </div>
+    <div class="settings-group">
+      <h3>Workspace</h3>
+      <p class="group-sub">Your current session at a glance.</p>
+      <table class="kv-table" style="max-width:640px">
+        <tr><td>Files in workspace</td><td>${FILES.length}</td></tr>
+        <tr><td>Unsaved changes</td><td>${dirty}</td></tr>
+        <tr><td>Open problems</td><td>${problemCounts().total}</td></tr>
+        <tr><td>Theme</td><td>${state.prefs.theme === "dark" ? "Dark+" : "Light+"}</td></tr>
+        <tr><td>Backend</td><td>${state.apiBase ? escapeHtml(state.apiBase) : "Local engine"}</td></tr>
+      </table>
+    </div>
+    <div class="danger-zone">
+      <h3 style="margin-top:0">Delete account</h3>
+      <p class="group-sub">Removes your demo account, session and saved preferences from this browser. Workspace files are untouched.</p>
+      <button type="button" class="danger-btn" id="profile-delete">Delete my account</button>
+    </div>
+  </div>`;
+}
+function settingsHtml() {
+  const p = state.prefs;
+  const row = (label, id, desc, control) => `<div class="setting-row" data-setting-row="${label.toLowerCase()} ${id}">
+    <div class="s-label">${label} <span class="s-id">${id}</span></div>
+    <div class="s-desc">${desc}</div>${control}</div>`;
+  return `<div class="settings-page">
+    <h2>Settings</h2>
+    <p class="sub">${state.user ? `Preferences for ${escapeHtml(state.user.name)} — saved to your account.` : "Preferences are saved in this browser. Sign in to attach them to an account."}</p>
+    <div class="settings-search">
+      <input class="side-input" id="settings-search" type="text" placeholder="Search settings" aria-label="Search settings" />
+    </div>
+    <div class="settings-group">
+      <h3>Workbench</h3><p class="group-sub">Appearance of the editor chrome.</p>
+      ${row("Color Theme", "workbench.colorTheme", "Dark+ is the classic VS Code theme; Light+ for bright rooms.",
+        `<select id="set-theme"><option value="dark" ${p.theme === "dark" ? "selected" : ""}>Dark+ (Default Dark)</option>
+         <option value="light" ${p.theme === "light" ? "selected" : ""}>Light+ (Default Light)</option></select>`)}
+      ${row("Panel", "workbench.panel.open", "Show the bottom panel (Problems, Output, Terminal).",
+        `<label class="check"><input type="checkbox" id="set-panel" ${state.panelOpen ? "checked" : ""} /> Panel open on load</label>`)}
+      ${row("Chat", "workbench.chat.open", "Show the chat secondary sidebar.",
+        `<label class="check"><input type="checkbox" id="set-chat" ${state.chatOpen ? "checked" : ""} /> Chat open on load</label>`)}
+    </div>
+    <div class="settings-group">
+      <h3>Editor</h3><p class="group-sub">Text rendering and behaviour. Every change applies immediately.</p>
+      ${row("Font Size", "editor.fontSize", "Controls the font size in pixels.",
+        `<input type="number" id="set-fontsize" min="10" max="22" step="0.5" value="${p.fontSize}" />`)}
+      ${row("Tab Size", "editor.tabSize", "The number of spaces a tab is equal to.",
+        `<select id="set-tabsize">${[2, 4, 8].map((n) => `<option value="${n}" ${p.tabSize === n ? "selected" : ""}>${n}</option>`).join("")}</select>`)}
+      ${row("Minimap", "editor.minimap.enabled", "Controls whether the minimap is shown.",
+        `<label class="check"><input type="checkbox" id="set-minimap" ${p.minimap ? "checked" : ""} /> Show minimap</label>`)}
+      ${row("Word Wrap", "editor.wordWrap", "Controls how lines should wrap.",
+        `<label class="check"><input type="checkbox" id="set-wrap" ${p.wordWrap ? "checked" : ""} /> Wrap long lines</label>`)}
+      ${row("Line Numbers", "editor.lineNumbers", "Controls the display of line numbers.",
+        `<label class="check"><input type="checkbox" id="set-lines" ${p.lineNumbers ? "checked" : ""} /> Show line numbers</label>`)}
+    </div>
+    <div class="settings-group">
+      <h3>Account</h3><p class="group-sub">Identity and session.</p>
+      ${state.user
+        ? row("Signed in", "account.session", `Signed in as ${escapeHtml(state.user.name)} (${escapeHtml(state.user.email)}).`,
+            `<button type="button" class="vs-btn secondary" id="set-profile">Open profile</button>
+             <button type="button" class="vs-btn secondary" id="set-signout">Sign out</button>`)
+        : row("Signed out", "account.session", "Sign in to attach preferences to an account.",
+            `<button type="button" class="vs-btn" id="set-signin">Sign in</button>
+             <button type="button" class="vs-btn secondary" id="set-signup">Create account</button>`)}
+      ${row("Backend", "intellicode.backend.url", "Optional deployed API for AI actions, with local fallback.",
+        `<button type="button" class="vs-btn secondary" id="set-backend">${state.apiBase ? "Connected — change" : "Connect backend…"}</button>`)}
+    </div>
+  </div>`;
+}
+function fieldError(id, message) {
+  const input = $(id); const err = $(`${id}-error`);
+  if (input) input.classList.toggle("invalid", !!message);
+  if (err) { err.textContent = message || ""; err.classList.toggle("show", !!message); }
+  return !message;
+}
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function wireSpecial(root) {
+  root.querySelectorAll("[data-auth-nav]").forEach((el) =>
+    el.addEventListener("click", () => openSpecial(el.dataset.authNav)));
+  root.querySelectorAll("[data-eye]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const input = $(el.dataset.eye);
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      el.innerHTML = icon(show ? "eye-closed" : "eye");
+      el.title = show ? "Hide password" : "Show password";
+      input.focus();
+    }));
+  const pw = $("auth-password");
+  if (pw && $("pw-strength")) {
+    pw.addEventListener("input", () => {
+      const v = pw.value;
+      const score = [v.length >= 8, /[A-Z]/.test(v), /\d/.test(v), /[^A-Za-z0-9]/.test(v)].filter(Boolean).length;
+      const bar = $("pw-strength");
+      bar.style.width = `${score * 25}%`;
+      bar.style.background = ["#f48771", "#f48771", "#e2c08d", "#89d185", "#89d185"][score];
+    });
+  }
+  const form = $("auth-form");
+  if (form) form.addEventListener("submit", (e) => { e.preventDefault(); submitAuth(); });
+
+  // Profile
+  root.querySelectorAll("[data-swatch]").forEach((el) =>
+    el.addEventListener("click", () => {
+      updateUser({ color: el.dataset.swatch });
+      renderAll();
+      notify("Avatar updated", "Your new colour is live in the activity bar.", "success");
+    }));
+  const save = $("profile-save");
+  if (save) save.addEventListener("click", saveProfile);
+  const pSettings = $("profile-settings");
+  if (pSettings) pSettings.addEventListener("click", () => openSpecial("settings"));
+  const pOut = $("profile-signout");
+  if (pOut) pOut.addEventListener("click", signOut);
+  const del = $("profile-delete");
+  if (del) del.addEventListener("click", () => {
+    if (del.dataset.armed) deleteAccount();
+    else {
+      del.dataset.armed = "1";
+      del.textContent = "Click again to permanently delete";
+      setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = "Delete my account"; } }, 4000);
+    }
+  });
+
+  // Settings controls — all applied live.
+  const bind = (id, event, fn) => { const el = $(id); if (el) el.addEventListener(event, () => fn(el)); };
+  bind("set-theme", "change", (el) => { setTheme(el.value); notify("Theme changed", el.value === "dark" ? "Dark+" : "Light+", "success"); });
+  bind("set-fontsize", "change", (el) => {
+    const v = Math.max(10, Math.min(22, Number(el.value) || 13.5));
+    state.prefs.fontSize = v; applyPrefs(); renderGutter();
+    notify("Font size", `Editor font is now ${v}px.`, "success");
+  });
+  bind("set-tabsize", "change", (el) => { state.prefs.tabSize = Number(el.value); applyPrefs(); renderStatus(); });
+  bind("set-minimap", "change", (el) => { state.prefs.minimap = el.checked; applyPrefs(); });
+  bind("set-wrap", "change", (el) => { state.prefs.wordWrap = el.checked; applyPrefs(); });
+  bind("set-lines", "change", (el) => { state.prefs.lineNumbers = el.checked; applyPrefs(); });
+  bind("set-panel", "change", (el) => setPanel(state.panelTab, el.checked));
+  bind("set-chat", "change", (el) => toggleChat(el.checked));
+  bind("set-profile", "click", () => openSpecial("profile"));
+  bind("set-signout", "click", signOut);
+  bind("set-signin", "click", () => openSpecial("auth-signin"));
+  bind("set-signup", "click", () => openSpecial("auth-signup"));
+  bind("set-backend", "click", openBackendDialog);
+  const sSearch = $("settings-search");
+  if (sSearch) sSearch.addEventListener("input", () => {
+    const q = sSearch.value.toLowerCase();
+    root.querySelectorAll("[data-setting-row]").forEach((rowEl) => {
+      rowEl.style.display = rowEl.dataset.settingRow.includes(q) ? "" : "none";
+    });
+  });
+}
+function updateUser(patch) {
+  if (!state.user) return;
+  const users = store.read(LS.users, []);
+  const i = users.findIndex((u) => u.email === state.user.email);
+  if (i < 0) return;
+  users[i] = { ...users[i], ...patch };
+  state.user = users[i];
+  store.write(LS.users, users);
+  if (patch.email) store.write(LS.session, { email: patch.email });
+}
+function saveProfile() {
+  const name = $("profile-name").value.trim();
+  const email = $("profile-email").value.trim().toLowerCase();
+  if (name.length < 2) { notify("Profile not saved", "Display name needs at least 2 characters.", "error"); return; }
+  if (!EMAIL_RE.test(email)) { notify("Profile not saved", "That email address doesn't look valid.", "error"); return; }
+  const users = store.read(LS.users, []);
+  if (email !== state.user.email && users.some((u) => u.email === email)) {
+    notify("Profile not saved", "Another account already uses that email.", "error");
     return;
   }
-  let i = 0;
-  out.innerHTML = `<span class="caret"></span>`;
-  const span = out.querySelector(".caret");
-  aiTimer = setInterval(() => {
-    i = Math.min(text.length, i + 14);
-    span.textContent = text.slice(0, i);
-    if (i >= text.length) { clearInterval(aiTimer); span.classList.remove("caret"); }
-  }, 16);
+  updateUser({ name, email });
+  renderAll();
+  notify("Profile saved", `${name} · ${email}`, "success");
 }
+function submitAuth() {
+  const kind = state.specialTab;
+  const email = ($("auth-email")?.value || "").trim().toLowerCase();
+  const password = $("auth-password")?.value || "";
+  const remember = $("auth-remember")?.checked;
+  let ok = fieldError("auth-email", EMAIL_RE.test(email) ? "" : "Enter a valid email address.");
+  ok = fieldError("auth-password", password.length >= 8 ? "" : "Password must be at least 8 characters.") && ok;
+  if (!ok) return;
+  const users = store.read(LS.users, []);
+  const existing = users.find((u) => u.email === email);
 
-/* ------------------------------ wiring ---------------------------------- */
-function currentLanguage() {
-  const chosen = $("language").value;
-  return chosen === "auto" ? detectLanguage(editor.value) : chosen;
-}
-
-let debounce = null;
-function refresh() {
-  const language = currentLanguage();
-  $("detected-lang").textContent = `detected: ${language}`;
-  highlightCode.innerHTML = highlight(editor.value, language);
-  analysis = analyse(editor.value, language);
-  render(analysis);
-  syncScroll();
-}
-
-function syncScroll() {
-  const pre = highlightCode.parentElement;
-  pre.scrollTop = editor.scrollTop;
-  pre.scrollLeft = editor.scrollLeft;
-  gutter.scrollTop = editor.scrollTop;
-}
-
-function updateCursor() {
-  const upTo = editor.value.slice(0, editor.selectionStart);
-  const line = upTo.split("\n").length;
-  const col = upTo.length - upTo.lastIndexOf("\n");
-  $("cursor-pos").textContent = `Ln ${line}, Col ${col}`;
-}
-
-function loadSample(sample) {
-  editor.value = sample.code;
-  for (const btn of $("samples").children) {
-    btn.classList.toggle("active", btn.dataset.id === sample.id);
+  if (kind === "auth-signup") {
+    const name = ($("auth-name")?.value || "").trim();
+    const confirm = $("auth-confirm")?.value || "";
+    ok = fieldError("auth-name", name.length >= 2 ? "" : "Enter your name.") && ok;
+    ok = fieldError("auth-confirm", confirm === password ? "" : "Passwords don't match.") && ok;
+    ok = fieldError("auth-email", existing ? "An account with this email already exists — sign in instead." : "") && ok;
+    if (!ok) return;
+    const user = {
+      name, email, pw: hashPw(password),
+      color: AVATAR_COLORS[users.length % AVATAR_COLORS.length],
+      createdAt: new Date().toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }),
+      prefs: state.prefs,
+    };
+    users.push(user);
+    store.write(LS.users, users);
+    startSession(user, remember);
+    notify(`Welcome, ${name.split(" ")[0]}`, "Your account is ready. Preferences now save to your profile.", "success");
+    openSpecial("profile");
+    return;
   }
-  refresh();
-  updateCursor();
+  if (kind === "auth-forgot") {
+    if (!existing) { fieldError("auth-email", "No account found for that email."); return; }
+    existing.pw = hashPw(password);
+    store.write(LS.users, users);
+    notify("Password reset", "Sign in with your new password.", "success");
+    openSpecial("auth-signin");
+    return;
+  }
+  // sign in
+  if (!existing) { fieldError("auth-email", "No account found for that email — create one below."); return; }
+  if (existing.pw !== hashPw(password)) { fieldError("auth-password", "Incorrect password. Try again or reset it."); return; }
+  startSession(existing, remember);
+  if (existing.prefs) { state.prefs = { ...DEFAULT_PREFS, ...existing.prefs }; }
+  applyPrefs();
+  notify(`Welcome back, ${existing.name.split(" ")[0]}`, "Preferences restored from your account.", "success");
+  closeSpecial();
+  renderAll();
+}
+function startSession(user, remember) {
+  state.user = user;
+  if (remember) store.write(LS.session, { email: user.email });
+  else store.remove(LS.session);
+  logOutput(`[account] Signed in as ${user.email}`);
+  renderActivity(); renderStatus();
+}
+function signOut() {
+  const name = state.user?.name.split(" ")[0];
+  state.user = null;
+  store.remove(LS.session);
+  logOutput("[account] Signed out.");
+  notify("Signed out", name ? `See you soon, ${name}.` : "You have been signed out.", "info");
+  closeSpecial();
+  renderAll();
+}
+function deleteAccount() {
+  const email = state.user?.email;
+  store.write(LS.users, store.read(LS.users, []).filter((u) => u.email !== email));
+  state.user = null;
+  store.remove(LS.session);
+  notify("Account deleted", "Your demo account and saved preferences were removed from this browser.", "warning");
+  closeSpecial();
+  renderAll();
 }
 
+/* ───────────────────────── menus ───────────────────────── */
+let openMenuName = null;
+function closeMenu() {
+  $("menu-pop").hidden = true;
+  openMenuName = null;
+  document.querySelectorAll("[data-menu]").forEach((b) => b.classList.remove("open"));
+}
+function showMenu(name, anchor, items) {
+  const pop = $("menu-pop");
+  if (openMenuName === name && !pop.hidden) { closeMenu(); return; }
+  openMenuName = name;
+  document.querySelectorAll("[data-menu]").forEach((b) => b.classList.toggle("open", b.dataset.menu === name));
+  pop.innerHTML = items.map((item, i) => item === "-"
+    ? '<div class="menu-sep"></div>'
+    : item.head
+      ? `<div class="menu-head">${escapeHtml(item.head)}</div>`
+      : `<button type="button" role="menuitem" data-menu-item="${i}"><span>${escapeHtml(item.label)}</span>
+         ${item.key ? `<span class="menu-key">${escapeHtml(item.key)}</span>` : ""}</button>`).join("");
+  const win = $("window").getBoundingClientRect();
+  const rect = anchor.getBoundingClientRect();
+  pop.hidden = false;
+  pop.style.left = `${Math.max(4, Math.min(rect.left - win.left, win.width - 270))}px`;
+  pop.style.top = `${rect.bottom - win.top + 2}px`;
+  pop.querySelectorAll("[data-menu-item]").forEach((el) =>
+    el.addEventListener("click", () => { closeMenu(); items[Number(el.dataset.menuItem)].run(); }));
+}
+function titleMenus(name, anchor) {
+  const f = fileByPath(state.activePath);
+  const menus = {
+    file: [
+      { label: "New File", key: "Ctrl+N", run: () => sidebarAction("new-file") },
+      { label: "Open File…", key: "Ctrl+K", run: () => openPalette("files") },
+      "-",
+      { label: `Save ${f.name}`, key: "Ctrl+S", run: () => saveFile() },
+      { label: "Save All", run: () => { FILES.forEach((x) => { x.savedCode = x.code; x.dirty = false; }); renderAll(); notify("Saved all", "Workspace is clean.", "success"); } },
+      "-",
+      { label: state.user ? `Profile — ${state.user.name}` : "Sign In…", run: () => openSpecial(state.user ? "profile" : "auth-signin") },
+      ...(state.user ? [{ label: "Sign Out", run: signOut }] : [{ label: "Create Account…", run: () => openSpecial("auth-signup") }]),
+      "-",
+      { label: "Close Editor", key: "Ctrl+W", run: () => state.specialTab ? closeSpecial() : closeTab(state.activePath) },
+    ],
+    edit: [
+      { label: "Find", key: "Ctrl+F", run: openFind },
+      { label: "Format Document", key: "Shift+Alt+F", run: formatDocument },
+      { label: "Copy File Contents", run: async () => { try { await navigator.clipboard.writeText(f.code); notify("Copied", f.path, "success"); } catch { notify("Copy failed", "Clipboard unavailable.", "error"); } } },
+      "-",
+      { label: "Explain Selection with Chat", run: () => runAi("explain") },
+      { label: "Refactor Plan with Chat", run: () => runAi("refactor") },
+    ],
+    view: [
+      { label: "Command Palette…", key: "Ctrl+K", run: () => openPalette() },
+      "-",
+      { label: `${state.sidebarOpen ? "Hide" : "Show"} Primary Side Bar`, key: "Ctrl+B", run: () => setView(state.view) },
+      { label: `${state.panelOpen ? "Hide" : "Show"} Panel`, key: "Ctrl+J", run: () => setPanel(state.panelTab, !state.panelOpen) },
+      { label: `${state.chatOpen ? "Hide" : "Show"} Chat`, key: "Ctrl+Alt+I", run: () => toggleChat() },
+      { label: `${state.prefs.minimap ? "Hide" : "Show"} Minimap`, run: () => { state.prefs.minimap = !state.prefs.minimap; applyPrefs(); } },
+      "-",
+      { label: `Theme: ${state.prefs.theme === "dark" ? "Switch to Light+" : "Switch to Dark+"}`, run: () => setTheme(state.prefs.theme === "dark" ? "light" : "dark") },
+      { label: "Settings", key: "Ctrl+,", run: () => openSpecial("settings") },
+    ],
+    go: [
+      { label: "Go to File…", key: "Ctrl+K", run: () => openPalette("files") },
+      { label: "Go to Symbol in File…", run: () => openPalette("symbols") },
+      { label: "Go to Line/Column…", run: () => openPalette("goto-line") },
+      "-",
+      ...FILES.slice(0, 5).map((x) => ({ label: x.path, run: () => openFile(x.path) })),
+    ],
+    run: [
+      { label: "Run Analysis", run: () => runAnalysis(true) },
+      { label: "Run Test Suite (simulated)", run: runTests },
+      { label: "Debug Current File", run: () => { setView("run"); if (!state.sidebarOpen) setView("run"); } },
+    ],
+    terminal: [
+      { label: "New Terminal", key: "Ctrl+`", run: () => { setPanel("terminal", true); setTimeout(() => $("terminal-input")?.focus(), 30); } },
+      { label: "Clear Terminal", run: () => { state.terminal = []; renderPanel(); } },
+      { label: "Run 'help'", run: () => { setPanel("terminal", true); runTerminal("help"); } },
+    ],
+    help: [
+      { label: "Welcome", run: () => { document.querySelector(".hero").scrollIntoView({ behavior: "smooth" }); } },
+      { label: "Keyboard Shortcuts", run: () => notify("Shortcuts", "Ctrl+K palette · Ctrl+B sidebar · Ctrl+J panel · Ctrl+` terminal · Ctrl+S save · Ctrl+F find · Ctrl+, settings", "info") },
+      { label: "Connect Backend…", run: openBackendDialog },
+      { label: "View Source on GitHub", run: () => window.open("https://github.com/amlakbekaluachule/intellicode__hub", "_blank") },
+      "-",
+      { label: "About Intellicode Hub", run: () => notify("Intellicode Hub", "Code intelligence in the editor. Analysis runs locally; connect a backend for full model responses.", "info") },
+    ],
+  };
+  showMenu(name, anchor, menus[name] || []);
+}
+function accountMenu(anchor) {
+  if (!state.user) {
+    showMenu("account", anchor, [
+      { head: "Accounts" },
+      { label: "Sign in…", run: () => openSpecial("auth-signin") },
+      { label: "Create account…", run: () => openSpecial("auth-signup") },
+      "-",
+      { label: "Settings", run: () => openSpecial("settings") },
+    ]);
+    return;
+  }
+  showMenu("account", anchor, [
+    { head: `${state.user.name} · ${state.user.email}` },
+    { label: "Profile", run: () => openSpecial("profile") },
+    { label: "Settings", key: "Ctrl+,", run: () => openSpecial("settings") },
+    { label: "Connect Backend…", run: openBackendDialog },
+    "-",
+    { label: "Sign Out", run: signOut },
+  ]);
+}
+function settingsMenu(anchor) {
+  showMenu("manage", anchor, [
+    { head: "Manage" },
+    { label: "Settings", key: "Ctrl+,", run: () => openSpecial("settings") },
+    { label: `Theme: ${state.prefs.theme === "dark" ? "Light+" : "Dark+"}`, run: () => setTheme(state.prefs.theme === "dark" ? "light" : "dark") },
+    { label: "Command Palette…", key: "Ctrl+K", run: () => openPalette() },
+    { label: "Connect Backend…", run: openBackendDialog },
+    "-",
+    state.user
+      ? { label: `Sign Out (${state.user.name.split(" ")[0]})`, run: signOut }
+      : { label: "Sign In…", run: () => openSpecial("auth-signin") },
+    { label: "About Intellicode Hub", run: () => notify("Intellicode Hub", "A faithful VS Code workbench replica with live code intelligence.", "info") },
+  ]);
+}
+function formatDocument() {
+  if (!state.extensions.prettier) { notify("Prettier is disabled", "Enable it in Extensions to format.", "warning"); return; }
+  const f = fileByPath(state.activePath);
+  f.code = f.code.split("\n").map((l) => l.replace(/\s+$/, "")).join("\n")
+    .replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
+  f.dirty = f.code !== f.savedCode;
+  analyseAll(); renderAll();
+  notify("Formatted", f.name, "success");
+}
+function openFind() {
+  if (state.specialTab) closeSpecial();
+  $("findbar").hidden = false;
+  $("find-input").focus();
+  $("find-input").select();
+  updateFind();
+}
+function findMatches() {
+  const q = $("find-input").value;
+  if (!q) return [];
+  const text = $("editor").value.toLowerCase();
+  const needle = q.toLowerCase();
+  const hits = [];
+  let i = text.indexOf(needle);
+  while (i >= 0) { hits.push(i); i = text.indexOf(needle, i + needle.length); }
+  return hits;
+}
+function updateFind(jump = false) {
+  const hits = findMatches();
+  $("find-count").textContent = $("find-input").value
+    ? (hits.length ? `${state.findIndex + 1} of ${hits.length}` : "No results") : "";
+  if (jump && hits.length) {
+    const pos = hits[Math.max(0, state.findIndex) % hits.length];
+    const ed = $("editor");
+    ed.focus();
+    try { ed.setSelectionRange(pos, pos + $("find-input").value.length); } catch { /* jsdom */ }
+    const line = ed.value.slice(0, pos).split("\n").length - 1;
+    ed.scrollTop = Math.max(0, line * state.prefs.fontSize * 1.55 - 140);
+    syncScroll(); renderStatus();
+  }
+}
+function findStep(dir) {
+  const hits = findMatches();
+  if (!hits.length) { updateFind(); return; }
+  state.findIndex = (state.findIndex + dir + hits.length) % hits.length;
+  updateFind(true);
+}
+
+/* ───────────────────────── command palette ───────────────────────── */
+function paletteCommands(mode) {
+  const cmds = [
+    { label: "File: Save", cat: "File", key: "Ctrl+S", run: () => saveFile() },
+    { label: "File: New File", cat: "File", run: () => sidebarAction("new-file") },
+    { label: "View: Toggle Primary Side Bar", cat: "View", key: "Ctrl+B", run: () => setView(state.view) },
+    { label: "View: Toggle Panel", cat: "View", key: "Ctrl+J", run: () => setPanel(state.panelTab, !state.panelOpen) },
+    { label: "View: Toggle Chat", cat: "View", run: () => toggleChat() },
+    { label: "Preferences: Color Theme — Dark+", cat: "Preferences", run: () => setTheme("dark") },
+    { label: "Preferences: Color Theme — Light+", cat: "Preferences", run: () => setTheme("light") },
+    { label: "Preferences: Open Settings", cat: "Preferences", key: "Ctrl+,", run: () => openSpecial("settings") },
+    { label: "Intellicode: Run Analysis", cat: "Intellicode", run: () => runAnalysis(true) },
+    { label: "Intellicode: Explain Current File", cat: "Intellicode", run: () => runAi("explain") },
+    { label: "Intellicode: Refactor Plan", cat: "Intellicode", run: () => runAi("refactor") },
+    { label: "Intellicode: Export Report (JSON)", cat: "Intellicode", run: exportReport },
+    { label: "Terminal: New Terminal", cat: "Terminal", key: "Ctrl+`", run: () => setPanel("terminal", true) },
+    { label: "Problems: Show", cat: "View", run: () => setPanel("problems", true) },
+    { label: "Format Document", cat: "Editor", key: "Shift+Alt+F", run: formatDocument },
+    { label: "Split Editor Right", cat: "Editor", run: toggleSplit },
+    { label: state.user ? "Account: Open Profile" : "Account: Sign In", cat: "Account",
+      run: () => openSpecial(state.user ? "profile" : "auth-signin") },
+    ...(state.user ? [{ label: "Account: Sign Out", cat: "Account", run: signOut }]
+      : [{ label: "Account: Create Account", cat: "Account", run: () => openSpecial("auth-signup") }]),
+    { label: "Intellicode: Connect Backend…", cat: "Intellicode", run: openBackendDialog },
+  ];
+  const files = FILES.map((f) => ({
+    label: f.name, cat: f.path, run: () => openFile(f.path),
+  }));
+  const symbols = analysis.functions.map((fn) => ({
+    label: fn.name, cat: `${fileByPath(state.activePath).name}:${fn.line + 1} · complexity ${fn.complexity}`,
+    run: () => jumpToLine(fn.line),
+  }));
+  if (mode === "files") return files;
+  if (mode === "symbols") return symbols.length ? symbols : [{ label: "No symbols in active file", cat: "", run: () => {} }];
+  return [...files, ...cmds];
+}
+let paletteItems = [];
+let paletteIndex = 0;
+function fuzzyScore(query, text) {
+  const q = query.toLowerCase(); const t = text.toLowerCase();
+  if (!q) return 1;
+  if (t.includes(q)) return 100 - t.indexOf(q);
+  let ti = 0; let score = 0;
+  for (const ch of q) {
+    const found = t.indexOf(ch, ti);
+    if (found < 0) return -1;
+    score += found === ti ? 3 : 1;
+    ti = found + 1;
+  }
+  return score;
+}
+function openPalette(mode = "all") {
+  $("palette-backdrop").hidden = false;
+  const input = $("palette-input");
+  input.value = mode === "goto-line" ? ":" : "";
+  input.placeholder = mode === "goto-line" ? "Type a line number…" : "Type a command or file name…";
+  input.dataset.mode = mode;
+  paletteIndex = 0;
+  renderPalette();
+  input.focus();
+}
+function closePalette() { $("palette-backdrop").hidden = true; }
+function renderPalette() {
+  const input = $("palette-input");
+  const mode = input.dataset.mode || "all";
+  const q = input.value.trim();
+  if (mode === "goto-line" || q.startsWith(":")) {
+    const line = parseInt(q.replace(":", ""), 10);
+    paletteItems = Number.isFinite(line) && line > 0
+      ? [{ label: `Go to line ${line}`, cat: fileByPath(state.activePath).name, run: () => jumpToLine(line - 1) }]
+      : [{ label: "Type a line number, e.g. :42", cat: "", run: () => {} }];
+  } else {
+    paletteItems = paletteCommands(mode)
+      .map((c) => ({ ...c, score: Math.max(fuzzyScore(q, c.label), fuzzyScore(q, c.cat || "")) }))
+      .filter((c) => c.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 14);
+  }
+  paletteIndex = Math.max(0, Math.min(paletteIndex, paletteItems.length - 1));
+  $("palette-list").innerHTML = paletteItems.length ? paletteItems.map((c, i) => `
+    <button type="button" role="option" class="palette-item ${i === paletteIndex ? "selected" : ""}" data-palette="${i}">
+      <span>${escapeHtml(c.label)} <span class="p-cat">${escapeHtml(c.cat || "")}</span></span>
+      ${c.key ? `<span class="p-key">${escapeHtml(c.key)}</span>` : ""}</button>`).join("")
+    : `<div class="palette-empty">No matching commands</div>`;
+  $("palette-list").querySelectorAll("[data-palette]").forEach((el) =>
+    el.addEventListener("click", () => runPalette(Number(el.dataset.palette))));
+}
+function runPalette(i) {
+  const item = paletteItems[i];
+  closePalette();
+  if (item) item.run();
+}
+function toggleSplit() {
+  state.splitOpen = !state.splitOpen;
+  renderEditor();
+}
+
+/* ───────────────────────── backend dialog ───────────────────────── */
+function openBackendDialog() {
+  $("dialog-backdrop").hidden = false;
+  $("api-base").value = state.apiBase;
+  $("api-token").value = state.apiToken;
+  $("api-result").textContent = state.apiBase ? `Connected to ${state.apiBase}` : "";
+  $("api-base").focus();
+}
+async function connectBackend() {
+  const base = $("api-base").value.trim().replace(/\/$/, "");
+  const token = $("api-token").value.trim();
+  const result = $("api-result");
+  if (!base) {
+    state.apiBase = ""; state.apiToken = "";
+    result.textContent = "Local engine active.";
+    renderStatus();
+    return;
+  }
+  result.textContent = "Pinging /health…";
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    const res = await fetch(`${base}/health`, { signal: controller.signal });
+    clearTimeout(timeout);
+    if (!res.ok) throw new Error(String(res.status));
+    const health = await res.json().catch(() => ({}));
+    state.apiBase = base; state.apiToken = token;
+    result.textContent = `Connected — database: ${health.database || "ok"}, AI: ${health.ai || "ready"}.`;
+    logOutput(`[backend] Connected to ${base}`);
+    notify("Backend connected", "AI actions will call your deployed API, with local fallback.", "success");
+  } catch {
+    state.apiBase = "";
+    result.textContent = "Could not reach that API — local engine stays active.";
+    notify("Backend unreachable", "Local engine remains active as fallback.", "warning");
+  }
+  renderStatus();
+}
+
+/* ───────────────────────── render all + wiring ───────────────────────── */
+function renderAll() {
+  renderActivity();
+  renderSidebar();
+  $("sidebar").hidden = !state.sidebarOpen;
+  renderTabs();
+  renderBreadcrumbs();
+  renderEditor();
+  renderPanel();
+  renderStatus();
+  $("layout-sidebar").classList.toggle("active", state.sidebarOpen);
+  $("layout-panel").classList.toggle("active", state.panelOpen);
+  $("layout-chat").classList.toggle("active", state.chatOpen);
+}
+function refreshAnalysis() {
+  const f = fileByPath(state.activePath);
+  f.code = $("editor").value;
+  f.dirty = f.code !== f.savedCode;
+  analyseAll();
+  $("highlight-code").innerHTML = highlight(f.code, f.language);
+  renderGutter(); renderTabs(); renderPanel(); renderStatus(); renderActivity();
+  if (state.view === "metrics" || state.view === "explorer" || state.view === "scm") renderSidebar();
+  if (state.splitOpen) $("split-code").innerHTML = highlight(f.code, f.language);
+  drawMinimap();
+}
+function dragSash(el, onDrag) {
+  if (!el) return;
+  el.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    el.classList.add("dragging");
+    const move = (ev) => onDrag(ev);
+    const up = () => {
+      el.classList.remove("dragging");
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+}
+let initialised = false;
 function init() {
-  $("samples").innerHTML = SAMPLES.map((s) =>
-    `<button type="button" class="sample-btn" data-id="${s.id}" role="tab">${s.label}</button>`).join("");
-  for (const btn of $("samples").children) {
-    btn.addEventListener("click", () =>
-      loadSample(SAMPLES.find((s) => s.id === btn.dataset.id)));
-  }
+  if (initialised) return;
+  initialised = true;
+  loadSession();
+  hydrateIcons();
+  analyseAll();
+  applyPrefs();
+  state.panelOpen = state.prefs.panelOpen !== false;
+  toggleChat(!!state.prefs.chatOpen);
+  renderAll();
+  logOutput("[intellicode] Workbench ready — local analysis engine active.");
+  logOutput(`[intellicode] ${FILES.length} files, ${problemCounts().total} problem(s). Press Ctrl+K for commands.`);
+  if (state.user) logOutput(`[account] Session restored for ${state.user.email}`);
 
-  editor.addEventListener("input", () => {
-    clearTimeout(debounce);
-    debounce = setTimeout(refresh, 140);
-    // Highlight immediately so typing never feels laggy; analysis debounces.
-    highlightCode.innerHTML = highlight(editor.value, currentLanguage());
+  const ed = $("editor");
+  ed.addEventListener("input", () => {
+    const f = fileByPath(state.activePath);
+    f.code = ed.value;
+    f.dirty = f.code !== f.savedCode;
+    $("highlight-code").innerHTML = highlight(f.code, f.language);
     syncScroll();
-    updateCursor();
+    clearTimeout(debounce);
+    debounce = setTimeout(refreshAnalysis, 160);
   });
-  editor.addEventListener("scroll", syncScroll);
-  editor.addEventListener("click", updateCursor);
-  editor.addEventListener("keyup", updateCursor);
-  editor.addEventListener("keydown", (event) => {
-    if (event.key === "Tab") {
-      event.preventDefault();
-      const { selectionStart: s, selectionEnd: e } = editor;
-      editor.setRangeText("  ", s, e, "end");
-      editor.dispatchEvent(new Event("input"));
+  ed.addEventListener("scroll", syncScroll);
+  const cursorUpdate = () => { renderStatus(); renderBreadcrumbs(); renderGutter(); };
+  ed.addEventListener("click", cursorUpdate);
+  ed.addEventListener("keyup", cursorUpdate);
+  ed.addEventListener("keydown", (e) => {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const spaces = " ".repeat(state.prefs.tabSize);
+      try { ed.setRangeText(spaces, ed.selectionStart, ed.selectionEnd, "end"); } catch { ed.value += spaces; }
+      ed.dispatchEvent(new Event("input"));
     }
   });
 
-  $("language").addEventListener("change", refresh);
-  $("whatif-split").addEventListener("change", () => render(analysis));
-  $("whatif-nesting").addEventListener("change", () => render(analysis));
-  $("format-btn").addEventListener("click", () => {
-    editor.value = editor.value
-      .split("\n").map((l) => l.replace(/\s+$/, "")).join("\n")
-      .replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
-    refresh();
+  // Title bar
+  document.querySelectorAll("[data-menu]").forEach((btn) =>
+    btn.addEventListener("click", (e) => { e.stopPropagation(); titleMenus(btn.dataset.menu, btn); }));
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#menu-pop")) closeMenu();
   });
-  $("copy-btn").addEventListener("click", async (event) => {
-    await navigator.clipboard.writeText(editor.value).catch(() => {});
-    event.target.textContent = "Copied ✓";
-    setTimeout(() => { event.target.textContent = "Copy code"; }, 1400);
+  $("title-search").addEventListener("click", () => openPalette());
+  $("layout-sidebar").addEventListener("click", () => setView(state.view));
+  $("layout-panel").addEventListener("click", () => setPanel(state.panelTab, !state.panelOpen));
+  $("layout-chat").addEventListener("click", () => toggleChat());
+  $("layout-customize").addEventListener("click", (e) => {
+    e.stopPropagation();
+    showMenu("layout", e.currentTarget, [
+      { head: "Customize Layout" },
+      { label: `${state.sidebarOpen ? "Hide" : "Show"} Primary Side Bar`, run: () => setView(state.view) },
+      { label: `${state.panelOpen ? "Hide" : "Show"} Panel`, run: () => setPanel(state.panelTab, !state.panelOpen) },
+      { label: `${state.chatOpen ? "Hide" : "Show"} Chat`, run: () => toggleChat() },
+      { label: `${state.splitOpen ? "Close" : "Open"} Split Editor`, run: toggleSplit },
+      { label: `${state.prefs.minimap ? "Hide" : "Show"} Minimap`, run: () => { state.prefs.minimap = !state.prefs.minimap; applyPrefs(); } },
+    ]);
   });
+  $("account-btn").addEventListener("click", (e) => { e.stopPropagation(); accountMenu(e.currentTarget); });
+  $("settings-btn").addEventListener("click", (e) => { e.stopPropagation(); settingsMenu(e.currentTarget); });
 
-  for (const btn of document.querySelectorAll("[data-ai]")) {
-    btn.addEventListener("click", () => runAi(btn.dataset.ai));
-  }
-
-  $("export-json").addEventListener("click", () => {
-    const blob = new Blob([JSON.stringify(reportObject(analysis), null, 2)],
-      { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "intellicode-analysis.json";
-    a.click();
-    URL.revokeObjectURL(a.href);
+  // Window controls — every dot works.
+  $("win-close").addEventListener("click", () => {
+    $("workbench-body").style.display = "none";
+    $("statusbar").style.display = "none";
+    $("window-closed").hidden = false;
+    document.querySelector(".hero").scrollIntoView({ behavior: "smooth" });
   });
-  $("export-md").addEventListener("click", async (event) => {
-    const a = analysis;
-    const md = [
-      `## Intellicode Hub analysis (${a.language})`,
-      `- Health **${a.scores.health}/100** · Maintainability ${a.scores.maintainability} · Risk ${a.scores.risk}`,
-      `- ${a.loc} LOC · ${a.functions.length} functions · avg complexity ${a.avgComplexity.toFixed(1)} · max nesting ${a.nesting}`,
-      ...a.smells.slice(0, 8).map((s) => `- L${s.line + 1} [${s.severity}] ${s.title}`),
-    ].join("\n");
-    await navigator.clipboard.writeText(md).catch(() => {});
-    event.target.textContent = "Copied ✓";
-    setTimeout(() => { event.target.textContent = "Copy Markdown summary"; }, 1400);
+  $("window-reopen").addEventListener("click", () => {
+    $("workbench-body").style.display = "";
+    $("statusbar").style.display = "";
+    $("window-closed").hidden = true;
+    $("window").classList.remove("minimized");
+    renderAll();
   });
-
-  $("backend-toggle").addEventListener("click", () => {
-    const panel = $("backend-panel");
-    panel.hidden = !panel.hidden;
+  $("win-min").addEventListener("click", () => {
+    const win = $("window");
+    win.classList.toggle("minimized");
+    if (!win.classList.contains("minimized")) renderAll();
   });
-  $("api-connect").addEventListener("click", async () => {
-    apiBase = $("api-base").value.trim().replace(/\/$/, "");
-    apiToken = $("api-token").value.trim();
-    const status = $("backend-status");
-    const result = $("api-result");
-    if (!apiBase) {
-      status.textContent = "● demo engine";
-      status.className = "pill pill-local";
-      result.textContent = "Local demo engine active.";
-      return;
-    }
-    result.textContent = "Pinging /health…";
+  $("win-max").addEventListener("click", async () => {
+    const win = $("window");
+    win.classList.remove("minimized");
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(`${apiBase}/health`, { signal: controller.signal });
-      clearTimeout(timeout);
-      if (!res.ok) throw new Error(String(res.status));
-      const health = await res.json();
-      status.textContent = "● backend live";
-      status.className = "pill pill-live";
-      result.textContent = `Connected — database: ${health.database}, AI: ${health.ai}.`;
-    } catch {
-      status.textContent = "● backend unreachable";
-      status.className = "pill pill-down";
-      result.textContent = "Could not reach that API — demo engine stays active as fallback.";
-      apiBase = "";
-    }
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (win.requestFullscreen) await win.requestFullscreen();
+      else win.classList.toggle("maximized");
+    } catch { win.classList.toggle("maximized"); }
+    setTimeout(() => { renderAll(); drawMinimap(); }, 60);
   });
 
-  loadSample(SAMPLES[0]);
+  // Editor actions / panel / chat
+  $("split-btn").addEventListener("click", toggleSplit);
+  $("split-close").addEventListener("click", toggleSplit);
+  $("more-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    showMenu("more", e.currentTarget, [
+      { label: "Format Document", key: "Shift+Alt+F", run: formatDocument },
+      { label: "Find", key: "Ctrl+F", run: openFind },
+      { label: "Explain with Chat", run: () => runAi("explain") },
+      { label: "Export Report (JSON)", run: exportReport },
+      "-",
+      { label: "Close Editor", key: "Ctrl+W", run: () => state.specialTab ? closeSpecial() : closeTab(state.activePath) },
+    ]);
+  });
+  $("panel-close").addEventListener("click", () => setPanel(state.panelTab, false));
+  $("panel-max").addEventListener("click", () => {
+    state.panelMax = !state.panelMax;
+    if (state.panelMax) state.panelOpen = true;
+    renderPanel();
+  });
+  $("panel-clear").addEventListener("click", () => {
+    if (state.panelTab === "terminal") state.terminal = [];
+    else if (state.panelTab === "output" || state.panelTab === "debug") state.output = [];
+    else notify("Problems", "Fix the code to clear problems — or disable the Intellicode extension.", "info");
+    renderPanel();
+  });
+  $("chat-close").addEventListener("click", () => toggleChat(false));
+  $("chat-new").addEventListener("click", () => { chatLog.length = 0; renderChat(); });
+  document.querySelectorAll("[data-ai]").forEach((btn) =>
+    btn.addEventListener("click", () => runAi(btn.dataset.ai)));
+  const sendChat = () => {
+    const input = $("chat-input");
+    const q = input.value.trim();
+    if (!q) return;
+    input.value = "";
+    runAi("ask", q);
+  };
+  $("chat-send").addEventListener("click", sendChat);
+  $("chat-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+  });
+
+  // Find bar
+  $("find-input").addEventListener("input", () => { state.findIndex = 0; updateFind(); });
+  $("find-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") findStep(e.shiftKey ? -1 : 1);
+    if (e.key === "Escape") $("findbar").hidden = true;
+  });
+  $("find-next").addEventListener("click", () => findStep(1));
+  $("find-prev").addEventListener("click", () => findStep(-1));
+  $("find-close").addEventListener("click", () => { $("findbar").hidden = true; ed.focus(); });
+
+  // Minimap click/drag to scroll
+  const minimapJump = (e) => {
+    const rect = $("minimap").getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    ed.scrollTop = ratio * ed.scrollHeight;
+    syncScroll();
+  };
+  $("minimap").addEventListener("mousedown", (e) => {
+    minimapJump(e);
+    const move = (ev) => minimapJump(ev);
+    const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+
+  // Sashes
+  dragSash($("sash-sidebar"), (e) => {
+    const win = $("window").getBoundingClientRect();
+    const width = Math.max(160, Math.min(480, e.clientX - win.left - 48));
+    $("sidebar").style.width = `${width}px`;
+  });
+  dragSash($("sash-chat"), (e) => {
+    const win = $("window").getBoundingClientRect();
+    const width = Math.max(220, Math.min(560, win.right - e.clientX));
+    $("chatbar").style.width = `${width}px`;
+  });
+  dragSash($("sash-panel"), (e) => {
+    const area = $("editor-area").getBoundingClientRect();
+    const height = Math.max(90, Math.min(area.height - 160, area.bottom - e.clientY));
+    $("panel").style.flexBasis = `${height}px`;
+  });
+
+  // Palette
+  $("palette-input").addEventListener("input", () => { paletteIndex = 0; renderPalette(); });
+  $("palette-input").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); paletteIndex = Math.min(paletteItems.length - 1, paletteIndex + 1); renderPalette(); }
+    if (e.key === "ArrowUp") { e.preventDefault(); paletteIndex = Math.max(0, paletteIndex - 1); renderPalette(); }
+    if (e.key === "Enter") runPalette(paletteIndex);
+    if (e.key === "Escape") closePalette();
+  });
+  $("palette-backdrop").addEventListener("click", (e) => { if (e.target === e.currentTarget) closePalette(); });
+
+  // Backend dialog
+  $("dialog-cancel").addEventListener("click", () => { $("dialog-backdrop").hidden = true; });
+  $("dialog-connect").addEventListener("click", connectBackend);
+  $("dialog-backdrop").addEventListener("click", (e) => { if (e.target === e.currentTarget) $("dialog-backdrop").hidden = true; });
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
+    else if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); openPalette("files"); }
+    else if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); if (!state.specialTab) saveFile(); }
+    else if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); setView(state.view); }
+    else if (mod && e.key.toLowerCase() === "j") { e.preventDefault(); setPanel(state.panelTab, !state.panelOpen); }
+    else if (mod && e.key === "`") { e.preventDefault(); setPanel("terminal", true); setTimeout(() => $("terminal-input")?.focus(), 30); }
+    else if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); openFind(); }
+    else if (mod && e.key === ",") { e.preventDefault(); openSpecial("settings"); }
+    else if (mod && e.key.toLowerCase() === "w") { e.preventDefault(); state.specialTab ? closeSpecial() : closeTab(state.activePath); }
+    else if (mod && e.key === "\\") { e.preventDefault(); toggleSplit(); }
+    else if (e.shiftKey && e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); formatDocument(); }
+    else if (e.key === "Escape") { closeMenu(); closePalette(); $("findbar").hidden = true; }
+  });
+  window.addEventListener("resize", drawMinimap);
 }
 
 document.addEventListener("DOMContentLoaded", init);
+/* Test hooks (headless verification) */
+window.__ic = {
+  state, FILES, analyse, openFile, closeTab, setView, setPanel, openPalette, runPalette,
+  runTerminal, setTheme, openSpecial, submitAuth, signOut, toggleChat, runAi,
+  problemCounts, applyPrefs, jumpToLine,
+};
