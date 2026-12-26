@@ -31,7 +31,7 @@ Intellicode Hub analyzes source code, generates intelligent insights, and suppor
 
 Modern development means navigating large codebases, understanding unfamiliar logic, and maintaining quality at scale. Intellicode Hub is a centralized place where AI assistance plugs directly into real development workflows — so comprehension keeps up with the code.
 
-## ✨ Key Features
+## ✨ Key Features (full app — see "Demo vs. full app" under Live Demo)
 
 | | Feature | What it does |
 |---|---|---|
@@ -66,7 +66,19 @@ flowchart LR
 
 ## 🚀 Live Demo
 
-**[▶ Open the live playground](https://amlakbekaluachule.github.io/intellicode__hub/)** — paste JS/Python and get live complexity metrics, a call graph, line-by-line code smells, health gauges, and an AI panel, all in the browser (`docs/`, GitHub Pages). It can optionally connect to a deployed backend for the real `/ai/*` API.
+**[▶ Open the live playground](https://amlakbekaluachule.github.io/intellicode__hub/)** — paste JS/Python and get live complexity metrics, a call graph, line-by-line code smells, and health gauges, all in the browser (`docs/`, GitHub Pages).
+
+> **Demo vs. full app — please read.** The live playground is a **static
+> browser demo** (plain JavaScript in `docs/`, no build step, no server):
+> sign-in/sign-up accounts live only in your browser's `localStorage`, the
+> "AI explain" panel is a local rule-based analyzer (no API key, no backend
+> call unless you point it at a deployed API yourself), the terminal only
+> runs a small set of built-in commands, and "Run Test Suite" is a simulated
+> run, not real test execution. The **full app** is the code in `frontend/`
+> and `backend/` below: a React + Vite SPA talking to a Node/Express API
+> with PostgreSQL persistence, Google OAuth (Passport) + JWT auth, and real
+> `/ai/complete` / `/ai/explain` endpoints (OpenAI when `OPENAI_API_KEY` is
+> set, a local fallback otherwise). Run it via Quick Start below.
 
 Deploying/scaling the backend: one-click `render.yaml` blueprint (API + managed Postgres) and the full playbook in [docs/SCALING.md](docs/SCALING.md).
 
@@ -157,6 +169,7 @@ intellicode__hub/
 ├── backend/           # Express API · PostgreSQL · Google OAuth + JWT
 │   ├── src/           # routes, controllers, models, middleware, config
 │   └── test/          # smoke (in-memory) + PostgreSQL (pg-mem) suites
+├── docs/              # static browser demo (plain JS, GitHub Pages) + SCALING.md
 ├── docker-compose.yml # PostgreSQL + backend + frontend
 └── README.md
 ```
