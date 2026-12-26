@@ -1,23 +1,16 @@
-export const completeCode = (req, res) => {
-  const { code } = req.body;
+import { completeCodeWithAI, explainCodeWithAI } from "../utils/openai.js";
 
-  if (!code) {
+const handler = (fn, key) => async (req, res, next) => {
+  const code = req.body?.code ?? req.body?.prompt;
+  if (!code?.trim()) {
     return res.status(400).json({ error: "Code input is required" });
   }
-
-  const completion = `// Mock completion for: ${code.slice(0, 30)}...`;
-
-  res.status(200).json({ completion });
-};
-
-export const explainCode = (req, res) => {
-  const { code } = req.body;
-
-  if (!code) {
-    return res.status(400).json({ error: "Code input is required" });
+  try {
+    return res.status(200).json({ [key]: await fn(code) });
+  } catch (err) {
+    return next(err);
   }
-
-  const explanation = `This is a mock explanation of the provided code snippet.`;
-
-  res.status(200).json({ explanation });
 };
+
+export const completeCode = handler(completeCodeWithAI, "completion");
+export const explainCode = handler(explainCodeWithAI, "explanation");

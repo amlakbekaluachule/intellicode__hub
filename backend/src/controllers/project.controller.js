@@ -1,70 +1,85 @@
-let mockProjects = [
-  {
-    id: 1,
-    name: "First Project",
-    description: "This is a sample project",
-    published: false,
-    ownerId: 1,
-  },
-  {
-    id: 2,
-    name: "Second Project",
-    description: "Another example project",
-    published: true,
-    ownerId: 1,
-  },
-];
+import {
+  createProject as createProjectRecord,
+  listProjectsByOwner,
+  listPublicProjects,
+  getProjectForOwner,
+  updateProject as updateProjectRecord,
+  deleteProject as deleteProjectRecord,
+} from "../models/project.model.js";
 
-let nextProjectId = mockProjects.length + 1;
-
-export const createProject = (req, res) => {
-  const { name, description } = req.body;
-
-  if (!name || !description) {
-    return res.status(400).json({ error: "Name and description are required" });
+const wrap = (fn) => async (req, res, next) => {
+  try {
+    return await fn(req, res);
+  } catch (err) {
+    return next(err);
   }
-
-  const newProject = {
-    id: nextProjectId++,
-    name,
-    description,
-    published: false,
-    ownerId: 1, 
-  };
-
-  mockProjects.push(newProject);
-
-  res.status(201).json({ project: newProject });
 };
 
-export const getProjects = (req, res) => {
-  
-  const userProjects = mockProjects.filter(p => p.ownerId === 1);
-  res.status(200).json({ projects: userProjects });
-};
-
-
-export const getProjectById = (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const project = mockProjects.find(p => p.id === id && p.ownerId === 1);
-
-  if (!project) {
-    return res.status(404).json({ error: "Project not found" });
+export const createProject = wrap(async (req, res) => {
+  const { name, description = "", files } = req.body ?? {};
+  if (!name?.trim()) {
+    return res.status(400).json({ error: "Project name is required" });
   }
+  const project = await createProjectRecord({
+    name: name.trim(), description, files, ownerId: req.user.id,
+  });
+  return res.status(201).json({ project });
+});
 
-  res.status(200).json({ project });
+// ?limit=1..100 (default 50) & ?offset=0.. — clamped, never an error, so
+// old clients that send nothing keep working.
+const pagination = (req) => {
+  const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+  const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
+  return { limit, offset };
 };
 
+const page = (res, { items, total }, { limit, offset }) =>
+  res.status(200).json({
+    projects: items,
+    pagination: { limit, offset, total, hasMore: offset + items.length < total },
+  });
 
-export const publishProject = (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const project = mockProjects.find(p => p.id === id && p.ownerId === 1);
+export const getProjects = wrap(async (req, res) => {
+  const params = pagination(req);
+  return page(res, await listProjectsByOwner(req.user.id, params), params);
+});
 
-  if (!project) {
-    return res.status(404).json({ error: "Project not found" });
+export const getPublicProjects = wrap(async (req, res) => {
+  const params = pagination(req);
+  // The public feed is identical for everyone and changes slowly: let
+  // browsers/CDNs cache it briefly instead of hitting the DB per visitor.
+  res.set("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
+  return page(res, await listPublicProjects(params), params);
+});
+
+export const getProjectById = wrap(async (req, res) => {
+  const project = await getProjectForOwner(req.params.id, req.user.id);
+  if (!project) return res.status(404).json({ error: "Project not found" });
+  return res.status(200).json({ project });
+});
+
+export const updateProject = wrap(async (req, res) => {
+  const { name, description, files, published } = req.body ?? {};
+  if (files !== undefined && !Array.isArray(files)) {
+    return res.status(400).json({ error: "files must be an array" });
   }
+  const project = await updateProjectRecord(req.params.id, req.user.id, {
+    name, description, files, published,
+  });
+  if (!project) return res.status(404).json({ error: "Project not found" });
+  return res.status(200).json({ project });
+});
 
-  project.published = true;
+export const publishProject = wrap(async (req, res) => {
+  const published = req.body?.published !== false;
+  const project = await updateProjectRecord(req.params.id, req.user.id, { published });
+  if (!project) return res.status(404).json({ error: "Project not found" });
+  return res.status(200).json({ project });
+});
 
-  res.status(200).json({ project });
-};
+export const deleteProject = wrap(async (req, res) => {
+  const deleted = await deleteProjectRecord(req.params.id, req.user.id);
+  if (!deleted) return res.status(404).json({ error: "Project not found" });
+  return res.status(200).json({ ok: true });
+});

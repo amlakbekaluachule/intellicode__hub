@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Intellicode Hub — Live Code Intelligence Playground</title>
+<meta name="description" content="Paste code and watch Intellicode Hub analyse complexity, map its call graph, flag code smells, and explain it — live in your browser." />
+<link rel="stylesheet" href="style.css" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A7%A0%3C/text%3E%3C/svg%3E" />
+</head>
+<body>
+<div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+<header class="topbar">
+  <a class="brand" href="#top"><span class="brand-mark">🧠</span> Intellicode <em>Hub</em></a>
+  <nav>
+    <a href="#playground">Playground</a>
+    <a href="#graph-section">Call graph</a>
+    <a href="#ai-section">AI panel</a>
+    <a href="#architecture">Architecture</a>
+    <a href="https://github.com/amlakbekaluachule/intellicode__hub">GitHub ↗</a>
+  </nav>
+  <div class="backend-box">
+    <span id="backend-status" class="pill pill-local" title="Analysis engine status">● demo engine</span>
+    <button id="backend-toggle" class="ghost-btn" type="button">Connect backend</button>
+  </div>
+</header>
+
+<div id="backend-panel" class="backend-panel" hidden>
+  <label>API base URL
+    <input id="api-base" type="url" placeholder="https://intellicode-hub-api.onrender.com" autocomplete="off" />
+  </label>
+  <label>JWT (optional, for /ai endpoints — kept in memory only)
+    <input id="api-token" type="password" placeholder="Bearer token from login" autocomplete="off" />
+  </label>
+  <button id="api-connect" class="primary-btn" type="button">Test connection</button>
+  <span id="api-result" class="api-result"></span>
+  <p class="hint">No backend? Everything below still works: the demo ships a local analysis
+  engine that mirrors the API's fallback logic. Connect a deployed backend
+  (see <code>render.yaml</code>) and the AI panel will call it, falling back locally on any error.</p>
+</div>
+
+<main id="top">
+  <section class="hero">
+    <h1>Code intelligence,<br /><span class="grad">live in your browser.</span></h1>
+    <p>Paste JavaScript or Python. Intellicode Hub measures complexity, maps the call graph,
+       flags smells line-by-line, scores maintainability, and explains the code — as you type.</p>
+    <div class="hero-stats" id="hero-stats"></div>
+  </section>
+
+  <section id="playground" class="playground">
+    <div class="editor-card card">
+      <div class="card-head">
+        <div class="samples" id="samples" role="tablist" aria-label="Sample projects"></div>
+        <div class="editor-tools">
+          <label class="lang-label">Language
+            <select id="language">
+              <option value="auto">Auto-detect</option>
+              <option value="javascript">JavaScript</option>
+              <option value="python">Python</option>
+            </select>
+          </label>
+          <button id="format-btn" class="ghost-btn" type="button" title="Trim trailing whitespace and normalise indentation">Tidy</button>
+          <button id="copy-btn" class="ghost-btn" type="button">Copy code</button>
+        </div>
+      </div>
+      <div class="editor-wrap">
+        <div class="gutter" id="gutter" aria-hidden="true"></div>
+        <div class="code-stack">
+          <pre class="highlight" aria-hidden="true"><code id="highlight-code"></code></pre>
+          <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off"
+            aria-label="Code editor — analysis updates as you type"></textarea>
+        </div>
+      </div>
+      <div class="editor-foot">
+        <span id="cursor-pos">Ln 1, Col 1</span>
+        <span id="detected-lang"></span>
+        <span class="spacer"></span>
+        <span class="kbd-hint"><kbd>Tab</kbd> indent · analysis is live</span>
+      </div>
+    </div>
+
+    <aside class="side">
+      <div class="card gauges-card">
+        <h2>Health dashboard</h2>
+        <div class="gauges" id="gauges"></div>
+        <div class="whatif">
+          <label><input type="checkbox" id="whatif-split" /> What if I split long functions?</label>
+          <label><input type="checkbox" id="whatif-nesting" /> What if I flatten deep nesting?</label>
+          <p id="whatif-note" class="hint"></p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Metrics</h2>
+        <dl class="metrics" id="metrics"></dl>
+        <h3>Function complexity</h3>
+        <div id="complexity-chart" class="chart"></div>
+      </div>
+    </aside>
+  </section>
+
+  <section class="lower-grid">
+    <div class="card" id="graph-section">
+      <h2>Call &amp; dependency graph</h2>
+      <p class="hint">Nodes are functions (sized by complexity, coloured by risk) and imports.
+         Arrows mean “calls”. Click a node to jump to its definition.</p>
+      <div id="graph" class="graph"></div>
+      <div class="legend">
+        <span><i class="dot ok"></i> healthy</span>
+        <span><i class="dot warn"></i> watch</span>
+        <span><i class="dot bad"></i> risky</span>
+        <span><i class="dot dep"></i> import</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Code smells <span id="smell-count" class="count-badge"></span></h2>
+      <ul id="smells" class="smells"></ul>
+    </div>
+  </section>
+
+  <section class="lower-grid" id="ai-section">
+    <div class="card ai-card">
+      <h2>AI panel <span class="pill pill-local" id="ai-mode">demo mode · local engine</span></h2>
+      <div class="ai-actions">
+        <button class="primary-btn" data-ai="explain" type="button">Explain this code</button>
+        <button class="ghost-btn" data-ai="complete" type="button">Suggest completion</button>
+        <button class="ghost-btn" data-ai="refactor" type="button">Refactor plan</button>
+        <button class="ghost-btn" data-ai="tests" type="button">Generate test ideas</button>
+      </div>
+      <div id="ai-output" class="ai-output" aria-live="polite">
+        <p class="hint">Pick an action. In demo mode a local heuristic engine answers from the
+        analysis above; connect a backend and the same panel calls the real <code>/ai/*</code> API.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Analysis report</h2>
+      <p class="hint">Take the findings with you — the same shape the API returns for a project.</p>
+      <div class="ai-actions">
+        <button id="export-json" class="ghost-btn" type="button">Download JSON</button>
+        <button id="export-md" class="ghost-btn" type="button">Copy Markdown summary</button>
+      </div>
+      <pre id="report-preview" class="report-preview"></pre>
+    </div>
+  </section>
+
+  <section class="card architecture" id="architecture">
+    <h2>How the real thing scales</h2>
+    <div class="arch-grid">
+      <div><h3>Stateless API</h3><p>Express + JWT auth — no server sessions, so any instance can serve any
+        request. Add instances behind a load balancer; <code>TRUST_PROXY</code> keeps rate-limit IPs honest.</p></div>
+      <div><h3>PostgreSQL, pooled</h3><p><code>pg</code> pool sized by <code>DB_POOL_MAX</code>, statement timeouts,
+        indexes on the hot listing paths, PgBouncer when instance count grows. In-memory store only for zero-setup local dev.</p></div>
+      <div><h3>Hardened by default</h3><p>Security headers, request IDs + structured logs, tiered rate limits
+        (global / auth / AI), body-size caps, graceful SIGTERM shutdown that drains in-flight requests.</p></div>
+      <div><h3>AI provider abstraction</h3><p>OpenAI when a key is configured, deterministic local fallback otherwise —
+        the editor never hard-fails because a provider is down or unconfigured.</p></div>
+      <div><h3>Bounded responses</h3><p>Project listings are paginated with totals; the public feed is CDN-cacheable
+        (<code>Cache-Control</code> + stale-while-revalidate).</p></div>
+      <div><h3>One-click deploy</h3><p><code>render.yaml</code> provisions the API + managed Postgres;
+        this demo deploys free on GitHub Pages from <code>docs/</code>. Details in <a href="SCALING.md">SCALING.md</a>.</p></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Built by <a href="https://github.com/amlakbekaluachule">Amlakbekalu Achule</a> · Columbia University ·
+     <a href="https://github.com/amlakbekaluachule/intellicode__hub">Source on GitHub</a></p>
+  <p class="hint">Demo analysis runs entirely in your browser; your code is never uploaded unless you connect a backend and use the AI panel.</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
