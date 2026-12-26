@@ -1,40 +1,14 @@
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
+import { apiRequest, BACKEND_URL } from "./client.js";
 
-const handleResponse = async (response) => {
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    data = {};
-  }
+export const register = ({ name, email, password }) =>
+  apiRequest("/auth/register", { method: "POST", body: { name, email, password } });
 
-  if (!response.ok) {
-    throw new Error(data.error || data.message || "An error occurred");
-  }
-  return data;
-};
+export const login = ({ email, password }) =>
+  apiRequest("/auth/login", { method: "POST", body: { email, password } });
 
-// Accept a single object { email, password }
-export const login = async ({ email, password }) => {
-  const response = await fetch(`${BASE_URL}/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  return handleResponse(response);
-};
+export const logout = () => apiRequest("/auth/logout", { method: "POST" });
 
-export const logout = async () => {
-  const response = await fetch(`${BASE_URL}/auth/logout`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-  });
-  return handleResponse(response);
-};
+export const getCurrentUser = () => apiRequest("/auth/me");
 
-export const getCurrentUser = async () => {
-  const response = await fetch(`${BASE_URL}/auth/me`, {
-    headers: { "Content-Type": "application/json" },
-  });
-  return handleResponse(response);
-};
+// Browser navigates here; the backend redirects back to /auth/callback.
+export const googleLoginUrl = `${BACKEND_URL}/auth/google`;

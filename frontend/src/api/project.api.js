@@ -1,36 +1,19 @@
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
-const handleResponse = async (response) => {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(data.error || "An error occurred");
-  }
-  return data;
-};
-export const createProject = async (projectData) => {
-  const response = await fetch(`${BASE_URL}/projects`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(projectData),
-  });
-  return handleResponse(response);
-};
+import { apiRequest } from "./client.js";
 
-export const getProjects = async () => {
-  const response = await fetch(`${BASE_URL}/projects`, {
-    headers: { "Content-Type": "application/json" },
-  });
-  return handleResponse(response);
-};
-export const getProjectById = async (id) => {
-  const response = await fetch(`${BASE_URL}/projects/${id}`, {
-    headers: { "Content-Type": "application/json" },
-  });
-  return handleResponse(response);
-};
-export const publishProject = async (id) => {
-  const response = await fetch(`${BASE_URL}/projects/${id}/publish`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-  });
-  return handleResponse(response);
-};
+export const createProject = (projectData) =>
+  apiRequest("/projects", { method: "POST", body: projectData });
+
+export const getProjects = () => apiRequest("/projects");
+
+export const getPublicProjects = () => apiRequest("/projects/public");
+
+export const getProjectById = (id) => apiRequest(`/projects/${id}`);
+
+export const updateProject = (id, updates) =>
+  apiRequest(`/projects/${id}`, { method: "PUT", body: updates });
+
+export const publishProject = (id, published = true) =>
+  apiRequest(`/projects/${id}/publish`, { method: "POST", body: { published } });
+
+export const deleteProject = (id) =>
+  apiRequest(`/projects/${id}`, { method: "DELETE" });

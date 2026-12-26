@@ -1,21 +1,11 @@
-export const getCompletion = async (prompt) => {
-  if (!prompt) {
-    throw new Error("Prompt is required");
-  }
-  await new Promise((resolve) => setTimeout(resolve, 500)); 
+import { apiRequest } from "./client.js";
 
-  return {
-    completion: `Mock completion for: "${prompt.slice(0, 50)}..."`,
-  };
+export const getCompletion = (code) => {
+  if (!code?.trim()) throw new Error("Code is required");
+  return apiRequest("/ai/complete", { method: "POST", body: { code } });
 };
 
-export const explainCode = async (code) => {
-  if (!code) {
-    throw new Error("Code is required");
-  }
-
-  await new Promise((resolve) => setTimeout(resolve, 500)); 
-  return {
-    explanation: "This is a mock explanation of the provided code snippet.", 
-  };
+export const explainCode = (code) => {
+  if (!code?.trim()) throw new Error("Code is required");
+  return apiRequest("/ai/explain", { method: "POST", body: { code } });
 };

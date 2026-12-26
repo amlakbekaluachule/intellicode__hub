@@ -1,24 +1,64 @@
-const mockUser = {
-  id: 1,
-  name: "John Doe",
-  email: "john@example.com",
-};
+import {
+  createUser, findUserByEmail, findUserById, publicUser,
+} from "../models/user.model.js";
+import { hashPassword, verifyPassword } from "../utils/password.js";
+import { signToken } from "../utils/jwt.js";
 
-export const login = (req, res) => {
-  const { email, password } = req.body;
+const issueSession = (res, status, user) =>
+  res.status(status).json({ user: publicUser(user), token: signToken(user) });
 
-  if (!email || !password) {
-    return res.status(400).json({ error: "Email and password are required" });
+export const register = async (req, res, next) => {
+  try {
+    const { name, email, password } = req.body ?? {};
+    if (!name || !email || !password) {
+      return res.status(400).json({ error: "Name, email and password are required" });
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ error: "Password must be at least 8 characters" });
+    }
+    if (await findUserByEmail(email)) {
+      return res.status(409).json({ error: "An account with this email already exists" });
+    }
+    const user = await createUser({ name, email, passwordHash: await hashPassword(password) });
+    return issueSession(res, 201, user);
+  } catch (err) {
+    return next(err);
   }
-
-  const token = "mock-jwt-token";
-
-  res.status(200).json({
-    user: mockUser,
-    token,
-  });
 };
 
-export const getMe = (req, res) => {
-  res.status(200).json({ user: mockUser });
+export const login = async (req, res, next) => {
+  try {
+    const { email, password } = req.body ?? {};
+    if (!email || !password) {
+      return res.status(400).json({ error: "Email and password are required" });
+    }
+    const user = await findUserByEmail(email);
+    if (!user || !(await verifyPassword(password, user.passwordHash))) {
+      return res.status(401).json({ error: "Invalid email or password" });
+    }
+    return issueSession(res, 200, user);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const getMe = async (req, res, next) => {
+  try {
+    const user = await findUserById(req.user.id);
+    if (!user) return res.status(404).json({ error: "User not found" });
+    return res.status(200).json({ user: publicUser(user) });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+// Stateless JWT auth: the client discards its token. Endpoint exists so the
+// frontend logout call has a real target.
+export const logout = (req, res) => res.status(200).json({ ok: true });
+
+// After Google OAuth succeeds, hand the JWT to the SPA via its callback route.
+export const googleCallback = (req, res) => {
+  const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").split(",")[0].trim();
+  const token = signToken(req.user);
+  return res.redirect(`${frontendUrl}/auth/callback?token=${encodeURIComponent(token)}`);
 };

@@ -11,6 +11,8 @@ Intellicode Hub analyzes source code, generates intelligent insights, and suppor
 <a href="https://github.com/amlakbekaluachule/intellicode__hub/network/members"><img src="https://img.shields.io/github/forks/amlakbekaluachule/intellicode__hub?style=for-the-badge&color=4c1d95&logo=github&logoColor=white&label=Forks" alt="GitHub forks" /></a>
 <a href="https://github.com/amlakbekaluachule/intellicode__hub/issues"><img src="https://img.shields.io/github/issues/amlakbekaluachule/intellicode__hub?style=for-the-badge&color=0f172a&logo=github&logoColor=white&label=Issues" alt="GitHub issues" /></a>
 
+
+<a href="https://amlakbekaluachule.github.io/intellicode__hub/"><img src="https://img.shields.io/badge/%F0%9F%9A%80_Live_Demo-Try_it_now-8b5cf6?style=for-the-badge" alt="Live demo" /></a>
 <br/><br/>
 
 <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black" alt="JavaScript" />
@@ -37,7 +39,7 @@ Modern development means navigating large codebases, understanding unfamiliar lo
 | 🤖 | **AI-assisted understanding** | Context-aware explanations and suggestions as you work |
 | 🧩 | **Modular architecture** | Built to extend with new AI-powered developer tools |
 | 🔐 | **Auth built in** | Google OAuth (Passport) + JWT sessions on the backend |
-| 🎨 | **Clean interface** | React + Chakra UI + Tailwind, routed with React Router |
+| 🎨 | **Clean interface** | React + Tailwind, routed with React Router |
 | 📈 | **Scalable foundation** | Express/PostgreSQL backend ready for future integrations |
 
 ---
@@ -46,7 +48,7 @@ Modern development means navigating large codebases, understanding unfamiliar lo
 
 ```mermaid
 flowchart LR
-    A[👩‍💻 Developer] --> B[React + Vite Frontend<br/>Chakra UI · Tailwind]
+    A[👩‍💻 Developer] --> B[React + Vite Frontend<br/>Tailwind CSS]
     B --> C[Express API<br/>Node.js]
     C --> D[🧠 AI Analysis<br/>code understanding + suggestions]
     C --> E[(PostgreSQL)]
@@ -54,28 +56,95 @@ flowchart LR
     D --> B
 ```
 
-- **Frontend** — React 18 + Vite, React Router, Chakra UI, Tailwind CSS
+- **Frontend** — React 18 + Vite, React Router, Tailwind CSS. Dev server proxies API calls to the backend, so no CORS setup is needed locally.
+- **Auth** — Email/password (scrypt-hashed) and Google OAuth (Passport), both issuing JWTs the SPA sends as `Authorization: Bearer <token>`.
+- **Data** — PostgreSQL via `pg` when `DATABASE_URL` is set (schema auto-created); an in-memory store otherwise so a fresh clone runs with zero setup.
 - **Backend** — Node.js/Express API with PostgreSQL (`pg`), Passport Google OAuth, and JWT auth
 - **AI / ML** — Model-driven code analysis and reasoning
 
 ---
 
+## 🚀 Live Demo
+
+**[▶ Open the live playground](https://amlakbekaluachule.github.io/intellicode__hub/)** — paste JS/Python and get live complexity metrics, a call graph, line-by-line code smells, health gauges, and an AI panel, all in the browser (`docs/`, GitHub Pages). It can optionally connect to a deployed backend for the real `/ai/*` API.
+
+Deploying/scaling the backend: one-click `render.yaml` blueprint (API + managed Postgres) and the full playbook in [docs/SCALING.md](docs/SCALING.md).
+
 ## 🚀 Quick Start
+
+**Option A — Docker (PostgreSQL included):**
+
+```bash
+git clone https://github.com/amlakbekaluachule/intellicode__hub.git
+cd intellicode__hub
+docker compose up --build
+# Frontend http://localhost:5173 · API http://localhost:5000/health
+```
+
+**Option B — Local Node (≥18):**
 
 ```bash
 git clone https://github.com/amlakbekaluachule/intellicode__hub.git
 cd intellicode__hub
 
-# Backend (configure your .env first)
+# Backend — http://localhost:5000
 cd backend
+cp .env.example .env   # optional locally; see comments in the file
 npm install
 npm run dev
 
-# Frontend — in a second terminal
+# Frontend — http://localhost:5173, in a second terminal
 cd ../frontend
 npm install
 npm run dev
 ```
+
+Register an account in the UI, create a project, and open it in the editor.
+Without `DATABASE_URL` the API uses an in-memory store (data resets on
+restart); set it in `backend/.env` for PostgreSQL persistence. Google sign-in
+activates when `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are set (redirect URI:
+`http://localhost:5000/auth/google/callback`), and AI completions use OpenAI
+when `OPENAI_API_KEY` is set, with a local fallback otherwise.
+
+### API
+
+| Method | Route | Auth | Purpose |
+|---|---|---|---|
+| GET | `/health` | — | Status, database mode, OAuth/AI configuration |
+| POST | `/auth/register` · `/auth/login` | — | Email/password auth → JWT |
+| GET | `/auth/google` → `/auth/google/callback` | — | Google OAuth → JWT via SPA callback |
+| GET | `/auth/me` | JWT | Current user |
+| GET/POST | `/projects` | JWT | List / create your projects |
+| GET/PUT/DELETE | `/projects/:id` | JWT | Read / update (incl. editor files) / delete |
+| POST | `/projects/:id/publish` | JWT | Publish or unpublish |
+| GET | `/projects/public` | — | Community listing of published projects |
+| POST | `/ai/complete` · `/ai/explain` | JWT | AI code completion / explanation |
+
+### Testing
+
+```bash
+cd backend
+npm install
+npm test
+```
+
+The suite (Node's built-in test runner, no extra framework) boots the real
+Express app and drives it over HTTP in both data modes:
+
+- **`test/smoke.test.js`** — in-memory mode: health, register/login/me,
+  auth failures, project CRUD + publish/public, owner scoping, AI
+  complete/explain, Google-unconfigured redirects, logout.
+- **`test/postgres.test.js`** — the production PostgreSQL SQL/model layer
+  (schema creation, parameterized queries, JSONB files, publish/public JOIN,
+  Google find-or-create user provisioning) run against
+  [pg-mem](https://github.com/oguimbal/pg-mem), an in-process PostgreSQL
+  emulation, so no live database is needed.
+
+External services have testable local equivalents, so a fresh clone is fully
+exercisable with zero secrets: email/password auth stands in for Google
+OAuth (which activates when its credentials are set, and otherwise redirects
+with a clear `google_not_configured` error), and the local AI fallback stands
+in for OpenAI (which activates when `OPENAI_API_KEY` is set).
 
 ---
 
@@ -83,10 +152,12 @@ npm run dev
 
 ```
 intellicode__hub/
-├── frontend/   # React + Vite client
-│   └── package.json
-├── backend/    # Express API · PostgreSQL · Google OAuth + JWT
-│   └── package.json
+├── frontend/          # React + Vite + Tailwind client
+│   └── src/           # pages, components, context, api client
+├── backend/           # Express API · PostgreSQL · Google OAuth + JWT
+│   ├── src/           # routes, controllers, models, middleware, config
+│   └── test/          # smoke (in-memory) + PostgreSQL (pg-mem) suites
+├── docker-compose.yml # PostgreSQL + backend + frontend
 └── README.md
 ```
 
