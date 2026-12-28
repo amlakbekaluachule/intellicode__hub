@@ -13,6 +13,7 @@ import authRoutes from "./routes/auth.routes.js";
 import projectRoutes from "./routes/project.routes.js";
 import aiRoutes from "./routes/ai.routes.js";
 import sandboxRoutes from "./routes/sandbox.routes.js";
+import problemRoutes from "./routes/problem.routes.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -66,6 +67,7 @@ app.use("/auth", authRateLimit, authRoutes);
 app.use("/projects", projectRoutes);
 app.use("/ai", aiRateLimit, aiRoutes);
 app.use("/sandbox", sandboxRoutes);
+app.use("/problems", problemRoutes);
 
 app.use((req, res) => res.status(404).json({ error: "Not found" }));
 
