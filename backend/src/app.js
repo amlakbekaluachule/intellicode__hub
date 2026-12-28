@@ -12,6 +12,7 @@ import {
 import authRoutes from "./routes/auth.routes.js";
 import projectRoutes from "./routes/project.routes.js";
 import aiRoutes from "./routes/ai.routes.js";
+import sandboxRoutes from "./routes/sandbox.routes.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -64,6 +65,7 @@ app.get("/health/ready", async (req, res) => {
 app.use("/auth", authRateLimit, authRoutes);
 app.use("/projects", projectRoutes);
 app.use("/ai", aiRateLimit, aiRoutes);
+app.use("/sandbox", sandboxRoutes);
 
 app.use((req, res) => res.status(404).json({ error: "Not found" }));
 
