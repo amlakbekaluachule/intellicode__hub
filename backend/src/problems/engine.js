@@ -45,6 +45,19 @@ export function createProblemEngine({ executor = defaultExecutor, hintPenaltyPer
     if (!problem?.id || !Array.isArray(problem.cases) || problem.cases.length === 0) {
       throw new Error('A problem needs an id and at least one test case');
     }
+    // Validate cases up front: a malformed case used to surface only
+    // as a corrupt score at submit time — a negative or NaN weight
+    // makes totalWeight negative/NaN and every score garbage, and a
+    // case without `expected` can never be judged honestly.
+    problem.cases.forEach((c, i) => {
+      if (!c || typeof c.call !== 'string' || c.call.trim() === '' || !('expected' in c)) {
+        throw new Error(`Problem ${problem.id} case ${i} needs a call string and an expected value`);
+      }
+      const w = c.weight ?? 1;
+      if (typeof w !== 'number' || !Number.isFinite(w) || w <= 0) {
+        throw new Error(`Problem ${problem.id} case ${i} has an invalid weight: ${c.weight}`);
+      }
+    });
     const totalWeight = problem.cases.reduce((s, c) => s + (c.weight ?? 1), 0);
     problems.set(problem.id, { ...problem, totalWeight });
     return publicProblem(problem.id);

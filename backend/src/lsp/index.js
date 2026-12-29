@@ -28,21 +28,76 @@ const BUILTINS = new Set([
   'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'fetch',
 ]);
 
-// Strip strings and comments for structural scans while preserving
-// positions (replaced characters become spaces, newlines kept).
+// Strip strings, comments and regex literals for structural scans
+// while preserving positions (replaced characters become spaces,
+// newlines kept). Two subtleties decide whether the scans built on
+// this are trustworthy:
+//
+//   - Template literals: the literal text is noise, but a `${ ... }`
+//     interpolation is real code — identifiers, calls and ternaries
+//     inside it must stay visible. (Previously the whole template was
+//     blanked, so rename missed `${count}` and left broken code
+//     behind, and references/diagnostics undercounted.) A state stack
+//     tracks interpolations by brace depth, so nested templates and
+//     object literals inside interpolations work.
+//   - Regex literals: a `/` that starts a regex (heuristic: the
+//     previous significant token cannot end an expression — start of
+//     input, an operator/opening delimiter, or a keyword like
+//     `return`) is blanked like a string. Previously a quote or brace
+//     inside a regex (e.g. /'/ or /}/) switched the scanner into
+//     string state and silently blanked the rest of the file.
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'return', 'typeof', 'case', 'delete', 'void', 'in', 'of', 'new',
+  'instanceof', 'yield', 'await', 'do', 'else', 'throw',
+]);
+const REGEX_PREFIX_CHARS = new Set(['', '(', '[', '{', ',', ';', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '~', '^', '<', '>', '/']);
+
 export function stripNoise(text) {
   const out = text.split('');
   let i = 0;
-  let state = 'code'; // code | line | block | sq | dq | tpl
+  let state = 'code'; // code | line | block | sq | dq | tpl | regex
+  const stack = []; // { type: 'tpl' } | { type: 'interp', depth }
+  let braceDepth = 0;
+  let regexClass = false;
+  // Last significant token in code state, for the regex heuristic:
+  // `lastSig` is the last non-space character (or 'v' after a value:
+  // identifier, number, string, regex, `)`, `]`), `lastWord` the last
+  // identifier/keyword completed.
+  let lastSig = '';
+  let lastWord = '';
+  let word = '';
+
+  const blank = (j) => { if (text[j] !== '\n') out[j] = ' '; };
+  const regexAllowed = () => REGEX_PREFIX_CHARS.has(lastSig)
+    || (lastSig === 'v' && REGEX_PREFIX_KEYWORDS.has(lastWord));
+
   while (i < text.length) {
     const c = text[i];
     const n = text[i + 1] ?? '';
     if (state === 'code') {
       if (c === '/' && n === '/') { out[i] = out[i + 1] = ' '; i += 2; state = 'line'; continue; }
       if (c === '/' && n === '*') { out[i] = out[i + 1] = ' '; i += 2; state = 'block'; continue; }
-      if (c === "'") { out[i] = ' '; i += 1; state = 'sq'; continue; }
-      if (c === '"') { out[i] = ' '; i += 1; state = 'dq'; continue; }
-      if (c === '`') { out[i] = ' '; i += 1; state = 'tpl'; continue; }
+      if (c === '/' && regexAllowed()) {
+        blank(i); i += 1; state = 'regex'; regexClass = false; word = ''; continue;
+      }
+      if (c === "'") { blank(i); i += 1; state = 'sq'; word = ''; continue; }
+      if (c === '"') { blank(i); i += 1; state = 'dq'; word = ''; continue; }
+      if (c === '`') { blank(i); i += 1; stack.push({ type: 'tpl' }); state = 'tpl'; word = ''; continue; }
+      if (c === '{') {
+        braceDepth += 1; lastSig = '{'; lastWord = word; word = ''; i += 1; continue;
+      }
+      if (c === '}') {
+        const top = stack[stack.length - 1];
+        if (top && top.type === 'interp' && braceDepth === top.depth) {
+          stack.pop(); state = 'tpl'; i += 1; continue;
+        }
+        braceDepth = Math.max(0, braceDepth - 1); lastSig = 'v'; lastWord = word; word = ''; i += 1; continue;
+      }
+      if (/[A-Za-z_$]/.test(c)) { word += c; lastSig = 'v'; i += 1; continue; }
+      if (/[0-9]/.test(c)) { lastSig = 'v'; i += 1; continue; }
+      if (c === ')' || c === ']') { lastSig = 'v'; lastWord = word; word = ''; i += 1; continue; }
+      if (/\s/.test(c)) { if (word) { lastWord = word; word = ''; } i += 1; continue; }
+      lastSig = c; lastWord = word; word = '';
       i += 1; continue;
     }
     if (state === 'line') {
@@ -54,13 +109,41 @@ export function stripNoise(text) {
       if (c !== '\n') out[i] = ' ';
       i += 1; continue;
     }
-    // string states
-    if (c === '\\') { out[i] = ' '; if (n && n !== '\n') out[i + 1] = ' '; i += 2; continue; }
-    if ((state === 'sq' && c === "'") || (state === 'dq' && c === '"') || (state === 'tpl' && c === '`')) {
-      out[i] = ' '; i += 1; state = 'code'; continue;
+    if (state === 'regex') {
+      if (c === '\\') { blank(i); if (n) blank(i + 1); i += 2; continue; }
+      if (c === '[') regexClass = true;
+      else if (c === ']') regexClass = false;
+      else if (c === '\n') { state = 'code'; lastSig = 'v'; i += 1; continue; } // unterminated: bail
+      else if (c === '/' && !regexClass) {
+        blank(i); i += 1;
+        while (i < text.length && /[a-z]/i.test(text[i])) { blank(i); i += 1; } // flags
+        state = 'code'; lastSig = 'v'; lastWord = ''; word = ''; continue;
+      }
+      blank(i); i += 1; continue;
     }
-    if (c !== '\n') out[i] = ' ';
-    i += 1;
+    if (state === 'tpl') {
+      if (c === '\\') { blank(i); if (n) blank(i + 1); i += 2; continue; }
+      if (c === '`') {
+        blank(i); i += 1;
+        stack.pop(); // the { type: 'tpl' } entry
+        state = 'code'; lastSig = 'v'; lastWord = ''; word = ''; continue;
+      }
+      if (c === '$' && n === '{') {
+        // Interpolation: real code — keep both characters (the brace
+        // pair also keeps delimiter-balance checks honest) and scan
+        // as code until the matching close brace.
+        stack.push({ type: 'interp', depth: braceDepth });
+        i += 2; state = 'code'; lastSig = '{'; lastWord = ''; word = ''; continue;
+      }
+      blank(i); i += 1; continue;
+    }
+    // string states (sq | dq)
+    if (c === '\\') { blank(i); if (n && n !== '\n') blank(i + 1); i += 2; continue; }
+    if ((state === 'sq' && c === "'") || (state === 'dq' && c === '"')) {
+      blank(i); i += 1; state = 'code'; lastSig = 'v'; lastWord = ''; word = ''; continue;
+    }
+    if (c === '\n') { state = 'code'; lastSig = ''; i += 1; continue; } // unterminated string: bail at EOL
+    blank(i); i += 1;
   }
   return out.join('');
 }

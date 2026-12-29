@@ -91,6 +91,21 @@ test('applyEdits fails loudly when the document changed since planning', () => {
   assert.throws(() => applyEdits(changed, editsA), /does not match the document/);
 });
 
+test('rename rewrites uses inside template interpolations', () => {
+  // Regression: interpolations were invisible to the scanner, so a
+  // rename left `${count}` pointing at a name that no longer exists —
+  // the "refactored" code threw ReferenceError at runtime.
+  const idx = createIndex();
+  const text = 'const count = 1;\nconst msg = `n=${count}`;\nconsole.log(count);\n';
+  idx.upsertDocument('a.js', text);
+  const result = renameInDocuments(idx, new Map([['a.js', text]]), 'count', 'total');
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.documents.get('a.js'),
+    'const total = 1;\nconst msg = `n=${total}`;\nconsole.log(total);\n',
+  );
+});
+
 test('the renamed workspace re-indexes under the new name', () => {
   const idx = setup();
   const texts = new Map([['a.js', FILE_A], ['b.js', FILE_B]]);
