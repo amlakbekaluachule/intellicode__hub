@@ -87,6 +87,36 @@ test('runtime errors in a submission fail cases instead of crashing', async () =
   assert.ok(r.results.every((c) => !c.passed));
 });
 
+test('a NaN return does not pass a case expecting null', async () => {
+  // Regression: the executor serialized returns with bare
+  // JSON.stringify, which turns NaN into null — a submission whose
+  // computation degenerated to NaN was judged correct. The executor
+  // now tags non-JSON values, so the judge sees the difference.
+  const engine = createSeededEngine({ executor: fastExecutor() });
+  engine.addProblem({
+    id: 'maybe-value', title: 'Maybe Value', difficulty: 'easy',
+    statement: 'Return null.', starterCode: 'function f() {}', hints: [],
+    cases: [{ name: 'null case', call: 'f()', expected: null }],
+  });
+  const nan = await engine.submit('u7', 'maybe-value', 'function f() { return 0 / 0; }');
+  assert.equal(nan.results[0].passed, false);
+  assert.equal(nan.solved, false);
+  const realNull = await engine.submit('u7', 'maybe-value', 'function f() { return null; }');
+  assert.equal(realNull.results[0].passed, true);
+  const big = await engine.submit('u7', 'maybe-value', 'function f() { return 10n; }');
+  assert.equal(big.results[0].passed, false);
+});
+
+test('addProblem rejects malformed cases and weights', () => {
+  const engine = createSeededEngine({ executor: fastExecutor() });
+  const base = { id: 'bad', title: 'Bad', statement: '', starterCode: '', hints: [] };
+  assert.throws(() => engine.addProblem({ ...base, cases: [{ call: 'f()', expected: 1, weight: -1 }] }), /invalid weight/);
+  assert.throws(() => engine.addProblem({ ...base, cases: [{ call: 'f()', expected: 1, weight: NaN }] }), /invalid weight/);
+  assert.throws(() => engine.addProblem({ ...base, cases: [{ call: 'f()', expected: 1, weight: 0 }] }), /invalid weight/);
+  assert.throws(() => engine.addProblem({ ...base, cases: [{ call: 'f()' }] }), /expected/);
+  assert.throws(() => engine.addProblem({ ...base, cases: [{ expected: 1 }] }), /call/);
+});
+
 test('valuesEqual compares structurally regardless of key order', () => {
   assert.equal(valuesEqual('{"b":1,"a":[1,2]}', { a: [1, 2], b: 1 }), true);
   assert.equal(valuesEqual('[0,1]', [0, 1]), true);

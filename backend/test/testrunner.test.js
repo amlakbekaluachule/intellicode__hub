@@ -115,6 +115,16 @@ test('the submission cannot fake a verdict by printing one', async () => {
   assert.equal(summary.results[0].actual, 1);
 });
 
+test('a NaN result is failed against an expected null, not passed', async () => {
+  const summary = await runner().runTests({
+    code: 'function f() { return 0 / 0; }',
+    functionName: 'f',
+    cases: [{ args: [], expected: null }],
+  });
+  assert.equal(summary.results[0].status, 'failed');
+  assert.equal(summary.passed, 0);
+});
+
 test('malformed requests are rejected before any job runs', async () => {
   const r = runner();
   await assert.rejects(() => r.runTests({ code: ADD, functionName: 'not a name', cases: [{ args: [], expected: 1 }] }), TypeError);
