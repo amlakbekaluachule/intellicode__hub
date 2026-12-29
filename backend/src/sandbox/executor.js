@@ -29,10 +29,23 @@
 // scheduled spinning forever — a leaked thread burning CPU.
 //
 // Return values are JSON-serialized with a replacer that tags values
-// JSON cannot represent (NaN, ±Infinity, BigInt) instead of silently
+// JSON cannot represent (NaN, ±Infinity, BigInt, functions, symbols,
+// nested `undefined`, circular references) instead of silently
 // collapsing them (JSON.stringify turns NaN/Infinity into `null`, which
-// once let a submission returning NaN "pass" a case expecting null).
-// Tagged values look like {"$sandbox":"number","value":"NaN"}.
+// once let a submission returning NaN "pass" a case expecting null, and
+// turns a circular structure into a thrown TypeError whose fallback
+// string "[object Object]" judges as opaque text). Tagged values look
+// like {"$sandbox":"number","value":"NaN"}.
+//
+// The console is a vm-realm re-implementation of the Node console's
+// core surface (log/info/debug/warn/error/assert/count/countReset/dir)
+// with util.inspect-style formatting — `undefined` prints as
+// "undefined" (not an empty string), nested values are expanded to a
+// bounded depth, circular references print as [Circular], and
+// printf-style %s/%d/%i/%f/%j/%o placeholders are substituted —
+// because learners judge their programs by what the console shows.
+// Captured output that exceeds the cap is marked "[output truncated]"
+// instead of being silently cut.
 //
 // This is a defense-in-depth sandbox suitable for a coding-practice product,
 // not a replacement for OS-level isolation (containers/seccomp) in
@@ -47,11 +60,23 @@ const vm = require('node:vm');
 
 let out = '';
 let err = '';
+let outTruncated = false;
+let errTruncated = false;
 const MAX = workerData.maxOutputChars;
 function push(target, s) {
-  if (target === 'out') { if (out.length < MAX) out += s.slice(0, MAX - out.length); }
-  else { if (err.length < MAX) err += s.slice(0, MAX - err.length); }
+  const cur = target === 'out' ? out : err;
+  if (cur.length >= MAX) {
+    if (target === 'out') outTruncated = true; else errTruncated = true;
+    return;
+  }
+  const room = MAX - cur.length;
+  if (s.length > room) {
+    if (target === 'out') outTruncated = true; else errTruncated = true;
+  }
+  if (target === 'out') out = cur + s.slice(0, room); else err = cur + s.slice(0, room);
 }
+function finalOut() { return outTruncated ? out + '\\n[output truncated]\\n' : out; }
+function finalErr() { return errTruncated ? err + '\\n[output truncated]\\n' : err; }
 
 // The ONLY host-realm value the vm context ever touches, and only
 // during bootstrap: the bootstrap IIFE captures it in vm-realm
@@ -74,14 +99,76 @@ const BOOTSTRAP = \`
 (function () {
   const h = globalThis.__host;
   delete globalThis.__host;
-  const fmt = (args) => args.map(a => {
-    if (typeof a === 'string') return a;
-    try { return JSON.stringify(a); } catch { return String(a); }
-  }).join(' ');
+  // util.inspect-style formatting, bounded in depth and breadth so a
+  // huge or circular structure cannot flood the captured output.
+  const inspect = (v, depth, seen) => {
+    if (v === undefined) return 'undefined';
+    if (v === null) return 'null';
+    const t = typeof v;
+    if (t === 'string') return depth > 0 ? "'" + v + "'" : v;
+    if (t === 'number' || t === 'boolean') return String(v);
+    if (t === 'bigint') return String(v) + 'n';
+    if (t === 'symbol') return String(v);
+    if (t === 'function') return '[Function: ' + (v.name || 'anonymous') + ']';
+    if (v instanceof Date) return v.toISOString();
+    if (v instanceof RegExp) return String(v);
+    if (v instanceof Error) return v.name + ': ' + v.message;
+    if (seen.has(v)) return '[Circular]';
+    if (depth >= 3) return Array.isArray(v) ? '[Array]' : '[Object]';
+    seen.add(v);
+    try {
+      if (Array.isArray(v)) {
+        if (v.length === 0) return '[]';
+        const parts = v.slice(0, 20).map((x) => inspect(x, depth + 1, seen));
+        if (v.length > 20) parts.push('... ' + (v.length - 20) + ' more items');
+        return '[ ' + parts.join(', ') + ' ]';
+      }
+      const keys = Object.keys(v);
+      if (keys.length === 0) return '{}';
+      const parts = keys.slice(0, 20).map((k) => k + ': ' + inspect(v[k], depth + 1, seen));
+      if (keys.length > 20) parts.push('... ' + (keys.length - 20) + ' more keys');
+      return '{ ' + parts.join(', ') + ' }';
+    } finally { seen.delete(v); }
+  };
+  const fmtOne = (a) => (typeof a === 'string' ? a : inspect(a, 0, new Set()));
+  const fmt = (args) => {
+    if (args.length === 0) return '';
+    const first = args[0];
+    if (typeof first !== 'string' || !/%[sdifjoO%]/.test(first)) return args.map(fmtOne).join(' ');
+    let idx = 1;
+    const head = first.replace(/%[sdifjoO%]/g, (tok) => {
+      if (tok === '%%') return '%';
+      if (idx >= args.length) return tok;
+      const v = args[idx]; idx += 1;
+      if (tok === '%s') return typeof v === 'object' && v !== null ? inspect(v, 0, new Set()) : String(v);
+      if (tok === '%d') return String(Number(v));
+      if (tok === '%i') return String(parseInt(v, 10));
+      if (tok === '%f') return String(parseFloat(v));
+      if (tok === '%j') { try { return JSON.stringify(v); } catch { return '[Circular]'; } }
+      return inspect(v, 0, new Set());
+    });
+    const rest = args.slice(idx).map(fmtOne);
+    return rest.length ? head + ' ' + rest.join(' ') : head;
+  };
+  const counts = new Map();
+  const toOut = (...a) => h.push('out', fmt(a) + '\\\\n');
+  const toErr = (...a) => h.push('err', fmt(a) + '\\\\n');
   globalThis.console = {
-    log: (...a) => h.push('out', fmt(a) + '\\\\n'),
-    error: (...a) => h.push('err', fmt(a) + '\\\\n'),
-    warn: (...a) => h.push('err', fmt(a) + '\\\\n'),
+    log: toOut, info: toOut, debug: toOut,
+    warn: toErr, error: toErr,
+    dir: (v) => h.push('out', inspect(v, 0, new Set()) + '\\\\n'),
+    assert: (cond, ...a) => {
+      if (!cond) toErr(a.length ? 'Assertion failed: ' + fmt(a) : 'Assertion failed');
+    },
+    count: (label) => {
+      const key = label === undefined ? 'default' : String(label);
+      const n = (counts.get(key) || 0) + 1;
+      counts.set(key, n);
+      toOut(key + ': ' + n);
+    },
+    countReset: (label) => {
+      counts.delete(label === undefined ? 'default' : String(label));
+    },
   };
   // Timer wrappers: host handles stay inside this closure; submitted
   // code only ever sees a plain number id.
@@ -111,10 +198,22 @@ const BOOTSTRAP = \`
 new vm.Script(BOOTSTRAP, { filename: 'bootstrap.js' }).runInContext(context);
 
 function serialize(value) {
+  const stack = [];
   try {
-    return JSON.stringify(value, (k, v) => {
+    return JSON.stringify(value, function (k, v) {
       if (typeof v === 'bigint') return { $sandbox: 'bigint', value: String(v) };
       if (typeof v === 'number' && !Number.isFinite(v)) return { $sandbox: 'number', value: String(v) };
+      if (typeof v === 'function') return { $sandbox: 'function', value: v.name || 'anonymous' };
+      if (typeof v === 'symbol') return { $sandbox: 'symbol', value: String(v) };
+      if (v === undefined && k !== '') return { $sandbox: 'undefined' };
+      if (typeof v === 'object' && v !== null) {
+        // Cycle detection along the current path only: the replacer's
+        // holder (its this value) unwinds as stringification returns,
+        // so a shared-but-acyclic reference is not mistaken for a cycle.
+        while (stack.length > 0 && stack[stack.length - 1] !== this) stack.pop();
+        if (stack.includes(v)) return { $sandbox: 'circular' };
+        stack.push(v);
+      }
       return v;
     });
   } catch { return String(value); }
@@ -134,12 +233,12 @@ Promise.resolve(result).then(
   (value) => {
     let ret = null;
     if (value !== undefined) ret = serialize(value);
-    parentPort.postMessage({ stdout: out, stderr: err, failure, returnValue: ret });
+    parentPort.postMessage({ stdout: finalOut(), stderr: finalErr(), failure, returnValue: ret });
   },
   (e) => {
     parentPort.postMessage({
-      stdout: out,
-      stderr: err,
+      stdout: finalOut(),
+      stderr: finalErr(),
       failure: { name: e && e.name ? e.name : 'Error', message: e && e.message ? e.message : String(e) },
       returnValue: null,
     });
