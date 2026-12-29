@@ -103,3 +103,50 @@ test('stripNoise preserves length and newlines', () => {
   assert.equal(clean.split('\n').length, src.split('\n').length);
   assert.ok(!clean.includes('tail'));
 });
+
+test('stripNoise keeps template interpolations visible as code', () => {
+  // Regression: the whole template used to be blanked, so `${name}`
+  // uses were invisible to references/rename/complexity.
+  const src = 'const name = "x";\nconsole.log(`hi ${name} and ${name.toUpperCase()}`);\n';
+  const clean = stripNoise(src);
+  assert.equal(clean.length, src.length);
+  assert.ok(clean.includes('${name}'));
+  assert.ok(!clean.includes('hi'));
+  const idx = createIndex();
+  idx.upsertDocument('t.js', src);
+  assert.equal(idx.references('name').length, 3); // declaration + 2 interpolations
+});
+
+test('stripNoise handles nested templates and object literals in interpolations', () => {
+  const src = 'const a = 1;\nconst s = `x ${ { k: `y ${a}` }.k } z`;\nconsole.log(a);\n';
+  const idx = createIndex();
+  idx.upsertDocument('n.js', src);
+  assert.equal(idx.references('a').length, 3);
+  const diags = idx.diagnostics('n.js');
+  assert.ok(!diags.some((d) => d.code === 'unbalanced-delimiter'), JSON.stringify(diags));
+});
+
+test('a quote or brace inside a regex literal does not blank the rest of the file', () => {
+  // Regression: /'/ used to switch the scanner into string state and
+  // erase every following line from every scan.
+  const src = "const re = /'/;\nconst victim = 1;\nconsole.log(victim);\n";
+  const idx = createIndex();
+  idx.upsertDocument('r.js', src);
+  assert.equal(idx.definition('victim').length, 1);
+  assert.equal(idx.references('victim').length, 2);
+  const src2 = 'const re2 = /}/;\nfunction after() { return 1; }\nconsole.log(after());\n';
+  const idx2 = createIndex();
+  idx2.upsertDocument('r2.js', src2);
+  assert.equal(idx2.definition('after').length, 1);
+  assert.ok(!idx2.diagnostics('r2.js').some((d) => d.code === 'unbalanced-delimiter'));
+});
+
+test('stripNoise does not mistake division for a regex', () => {
+  const src = 'const q = total / count / 2;\nconsole.log(q);\n';
+  const clean = stripNoise(src);
+  assert.ok(clean.includes('/ count /'));
+  const idx = createIndex();
+  idx.upsertDocument('d.js', src);
+  assert.equal(idx.references('count').length, 1);
+  assert.equal(idx.references('q').length, 2);
+});
