@@ -104,3 +104,78 @@ test('sandboxed code cannot generate code at runtime (no eval/Function)', async 
   const r = await ex.submit('return eval("1 + 1");');
   assert.equal(r.status, 'error');
 });
+
+test('host-realm escape via an injected function constructor is blocked', async () => {
+  // Regression: console/timers/readInput used to be host-realm
+  // functions, so `fn.constructor('return process')()` minted a
+  // host-realm function and escaped the vm completely (process,
+  // require, child_process). Every injected global is now a vm-realm
+  // function, so the same trick hits the codeGeneration ban.
+  const ex = createExecutor();
+  for (const leak of ['console.log', 'setTimeout', 'setInterval', 'readInput']) {
+    const r = await ex.submit(`return ${leak}.constructor('return process')();`);
+    assert.equal(r.status, 'error', `${leak}.constructor escape should fail, got ${r.status} ${r.returnValue}`);
+    assert.match(r.error.message, /Code generation from strings disallowed/);
+  }
+  const viaTimer = await ex.submit(
+    "const p = setTimeout.constructor('return process')(); return p.mainModule.require('node:fs') ? 'escaped' : 'no';",
+  );
+  assert.equal(viaTimer.status, 'error');
+});
+
+test('the host bridge is not reachable from submitted code', async () => {
+  const ex = createExecutor();
+  const r = await ex.submit('return [typeof __host, typeof h];');
+  assert.equal(r.status, 'ok');
+  assert.equal(r.returnValue, '["undefined","undefined"]');
+});
+
+test('timer handles handed to submitted code are plain numbers', async () => {
+  // A host Timeout object would leak its host-realm constructor chain.
+  const ex = createExecutor();
+  const r = await ex.submit(
+    'const id = setTimeout(() => {}, 1000); const t = typeof id; clearTimeout(id); return t;',
+  );
+  assert.equal(r.status, 'ok');
+  assert.equal(r.returnValue, '"number"');
+});
+
+test('a worker does not outlive its job (scheduled intervals are killed)', async () => {
+  // Regression: workers were left alive after reporting a result, so a
+  // submission's setInterval kept a thread spinning forever and the
+  // host process could never exit. The job resolves, and a follow-up
+  // job on the same executor still runs promptly.
+  const ex = createExecutor({ timeoutMs: 2000 });
+  const r = await ex.submit('setInterval(() => {}, 1); return 1;');
+  assert.equal(r.status, 'ok');
+  assert.equal(r.returnValue, '1');
+  const t0 = Date.now();
+  const r2 = await ex.submit('return 2;');
+  assert.equal(r2.status, 'ok');
+  assert.equal(r2.returnValue, '2');
+  assert.ok(Date.now() - t0 < 1500, 'follow-up job should not be starved by a leaked worker');
+  assert.equal(ex.stats().running, 0);
+});
+
+test('non-JSON return values are tagged, not collapsed to null', async () => {
+  // JSON.stringify(NaN) === 'null' once let NaN pass as null in judges.
+  const ex = createExecutor();
+  const nan = await ex.submit('return NaN;');
+  assert.equal(nan.status, 'ok');
+  assert.equal(nan.returnValue, '{"$sandbox":"number","value":"NaN"}');
+  const big = await ex.submit('return 10n;');
+  assert.equal(big.returnValue, '{"$sandbox":"bigint","value":"10"}');
+  const inf = await ex.submit('return [Infinity, -Infinity];');
+  assert.equal(inf.returnValue, '[{"$sandbox":"number","value":"Infinity"},{"$sandbox":"number","value":"-Infinity"}]');
+  const realNull = await ex.submit('return null;');
+  assert.equal(realNull.returnValue, 'null');
+});
+
+test('the execution timeout measures execution, not worker startup', async () => {
+  // On a loaded host a worker can take most of a second to spawn; the
+  // submission must not be charged for that. A trivial job with a
+  // modest timeout succeeds even when several spawn at once.
+  const ex = createExecutor({ timeoutMs: 800, concurrency: 4 });
+  const rs = await Promise.all(Array.from({ length: 4 }, () => ex.submit('return 1;')));
+  assert.ok(rs.every((r) => r.status === 'ok'), JSON.stringify(rs.map((r) => r.status)));
+});
