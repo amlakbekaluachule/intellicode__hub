@@ -12,13 +12,141 @@
 // so that swap does not change callers.
 
 const IDENT = '[A-Za-z_$][A-Za-z0-9_$]*';
+// Names that look like declarations to the line patterns but are
+// control-flow keywords or other non-declarations. Without this guard
+// an indented `if (x) {` was indexed as a *method named "if"* — which
+// polluted workspace symbols, made definition('if') "find" it, let
+// rename target a keyword, and produced nonsense unused-symbol hints.
+const NOT_DECLARATIONS = new Set([
+  'if', 'for', 'while', 'switch', 'catch', 'with', 'else', 'do',
+  'return', 'function', 'new', 'typeof', 'case', 'default', 'delete',
+  'void', 'in', 'of', 'instanceof', 'await', 'yield', 'throw', 'try',
+  'finally', 'class', 'extends', 'super', 'this', 'static',
+]);
 const DECL_PATTERNS = [
-  { kind: 'function', re: new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?function\\s+(${IDENT})\\s*\\(`) },
+  { kind: 'function', re: new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?function\\s*\\*?\\s*(${IDENT})\\s*\\(`) },
   { kind: 'class', re: new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:abstract\\s+)?class\\s+(${IDENT})`) },
-  { kind: 'variable', re: new RegExp(`^\\s*(?:export\\s+)?(?:const|let|var)\\s+(${IDENT})\\s*[:=]`) },
-  { kind: 'function', re: new RegExp(`^\\s*(?:export\\s+)?(?:const|let|var)\\s+(${IDENT})\\s*=\\s*(?:async\\s*)?(?:\\([^)]*\\)|${IDENT})\\s*=>`) },
-  { kind: 'method', re: new RegExp(`^\\s{2,}(?:async\\s+)?(?:get\\s+|set\\s+)?(${IDENT})\\s*\\([^)]*\\)\\s*\\{`) },
+  // Method definitions at any indent (class bodies, object literals
+  // spanning lines). The argument list is captured so a *call* whose
+  // arguments contain a function/arrow (registerHandler('x', () => {)
+  // is not mistaken for a method definition.
+  { kind: 'method', re: new RegExp(`^\\s*(?:async\\s+)?(?:get\\s+|set\\s+)?(${IDENT})\\s*\\(([^)]*)\\)\\s*\\{`) },
 ];
+// Object-literal methods that do not start a line: { run() { ... } }.
+const INLINE_METHOD_RE = new RegExp(`[{,]\\s*(?:async\\s+)?(?:get\\s+|set\\s+)?(${IDENT})\\s*\\(([^)]*)\\)\\s*\\{`, 'g');
+const VAR_DECL_RE = new RegExp(`^\\s*(?:export\\s+)?(?:const|let|var)\\s+(.+)$`);
+
+// Split on `sep` occurrences that sit at bracket depth 0, keeping each
+// segment's start offset. Input is cleaned text, so brackets inside
+// strings/comments/regexes are already blanked and cannot skew depth.
+function splitTopLevel(text, sep = ',') {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '(' || c === '[' || c === '{') depth += 1;
+    else if (c === ')' || c === ']' || c === '}') depth -= 1;
+    else if (c === sep && depth === 0) {
+      parts.push({ text: text.slice(start, i), start });
+      start = i + 1;
+    }
+  }
+  parts.push({ text: text.slice(start), start });
+  return parts;
+}
+
+function topLevelIndex(text, ch) {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '(' || c === '[' || c === '{') depth += 1;
+    else if (c === ')' || c === ']' || c === '}') depth -= 1;
+    else if (c === ch && depth === 0) return i;
+  }
+  return -1;
+}
+
+// Bound names of a destructuring pattern ({ a, b: renamed, c = 1,
+// ...rest } / [p, , q] / nested patterns). Property keys are not
+// bindings; the name after a top-level ':' is. Defaults are values,
+// not bindings, unless the entry has no ':' (then the leading name
+// carries the default).
+function patternNames(pattern) {
+  const names = [];
+  let depth = 0;
+  let end = pattern.length;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i];
+    if (c === '{' || c === '[' || c === '(') depth += 1;
+    else if (c === '}' || c === ']' || c === ')') {
+      depth -= 1;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  for (const { text: raw } of splitTopLevel(pattern.slice(1, end))) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (entry.startsWith('...')) {
+      const m = entry.slice(3).trim().match(new RegExp(`^(${IDENT})`));
+      if (m) names.push(m[1]);
+      continue;
+    }
+    const colon = topLevelIndex(entry, ':');
+    const eq = topLevelIndex(entry, '=');
+    if (colon !== -1 && (eq === -1 || colon < eq)) {
+      const target = entry.slice(colon + 1).trim();
+      if (target.startsWith('{') || target.startsWith('[')) names.push(...patternNames(target));
+      else {
+        const m = target.match(new RegExp(`^(${IDENT})`));
+        if (m) names.push(m[1]);
+      }
+    } else {
+      const m = entry.match(new RegExp(`^(${IDENT})`));
+      if (m && !NOT_DECLARATIONS.has(m[1])) names.push(m[1]);
+    }
+  }
+  return names;
+}
+
+function wordIndex(text, name, from, to) {
+  const re = new RegExp(`(?<![A-Za-z0-9_$])${name.replace(/[$]/g, '\\$&')}(?![A-Za-z0-9_$])`);
+  const idx = text.slice(from, to).search(re);
+  return idx === -1 ? -1 : from + idx;
+}
+
+// All bindings introduced by one const/let/var line: multiple
+// declarators (const a = 1, b = 2), bare declarations (let lone;),
+// type-annotated names (const x: T = 1), arrow/function assignments,
+// and destructuring patterns.
+function declarationSymbols(uri, lineText, line) {
+  const m = lineText.match(VAR_DECL_RE);
+  if (!m) return null;
+  const rest = m[1];
+  const restStart = lineText.length - rest.length;
+  const symbols = [];
+  for (const seg of splitTopLevel(rest)) {
+    const segAbsStart = restStart + seg.start;
+    const trimmed = seg.text.trim();
+    if (!trimmed) continue;
+    const contentStart = segAbsStart + (seg.text.length - seg.text.trimStart().length);
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      let cursor = contentStart;
+      for (const name of patternNames(trimmed)) {
+        const character = wordIndex(lineText, name, cursor, segAbsStart + seg.text.length);
+        if (character === -1) continue;
+        symbols.push({ name, kind: 'variable', uri, line, character });
+        cursor = character + name.length;
+      }
+    } else {
+      const nm = trimmed.match(new RegExp(`^(${IDENT})`));
+      if (nm && !NOT_DECLARATIONS.has(nm[1])) {
+        symbols.push({ name: nm[1], kind: 'variable', uri, line, character: contentStart });
+      }
+    }
+  }
+  return symbols;
+}
 
 const BUILTINS = new Set([
   'console', 'Math', 'JSON', 'Object', 'Array', 'String', 'Number', 'Boolean',
@@ -168,13 +296,32 @@ export function extractSymbols(uri, text) {
   const lines = clean.split('\n');
   const symbols = [];
   lines.forEach((lineText, line) => {
-    for (const { kind, re } of DECL_PATTERNS) {
-      const m = lineText.match(re);
-      if (m) {
-        const character = lineText.indexOf(m[1], m.index ?? 0);
-        symbols.push({ name: m[1], kind, uri, line, character });
-        break;
+    const declared = declarationSymbols(uri, lineText, line);
+    if (declared) symbols.push(...declared);
+    if (!declared) {
+      for (const { kind, re } of DECL_PATTERNS) {
+        const m = lineText.match(re);
+        if (m) {
+          if (NOT_DECLARATIONS.has(m[1])) break;
+          // A call whose arguments contain a function/arrow is not a
+          // method definition (see DECL_PATTERNS note).
+          if (kind === 'method' && /function|=>/.test(m[2] ?? '')) break;
+          const character = lineText.indexOf(m[1], m.index ?? 0);
+          symbols.push({ name: m[1], kind, uri, line, character });
+          break;
+        }
       }
+    }
+    // Object-literal methods that do not start the line.
+    INLINE_METHOD_RE.lastIndex = 0;
+    let im;
+    while ((im = INLINE_METHOD_RE.exec(lineText)) !== null) {
+      const name = im[1];
+      if (NOT_DECLARATIONS.has(name)) continue;
+      if (/function|=>/.test(im[2] ?? '')) continue;
+      if (symbols.some((s) => s.line === line && s.name === name)) continue;
+      const character = wordIndex(lineText, name, im.index, lineText.length);
+      if (character !== -1) symbols.push({ name, kind: 'method', uri, line, character });
     }
   });
   return symbols;
