@@ -2,8 +2,12 @@
 // one it falls back to a local heuristic so the editor still works offline.
 
 const callOpenAI = async (system, user) => {
+  // Bound the wait: a hung upstream used to hold the request (and its
+  // socket) open forever. OPENAI_TIMEOUT_MS overrides the 15s default.
+  const timeoutMs = Number(process.env.OPENAI_TIMEOUT_MS) || 15000;
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
