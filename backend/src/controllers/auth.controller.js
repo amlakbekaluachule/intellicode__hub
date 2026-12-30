@@ -7,19 +7,33 @@ import { signToken } from "../utils/jwt.js";
 const issueSession = (res, status, user) =>
   res.status(status).json({ user: publicUser(user), token: signToken(user) });
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export const register = async (req, res, next) => {
   try {
     const { name, email, password } = req.body ?? {};
-    if (!name || !email || !password) {
+    // Type-check before use: a numeric email crashed findUserByEmail
+    // (email.toLowerCase) and a numeric password slipped past the
+    // length check into scrypt — both surfaced as 500s, and a string
+    // like "not-an-email" was accepted with a 201.
+    if (
+      typeof name !== "string" || typeof email !== "string" || typeof password !== "string"
+      || !name.trim() || !email.trim() || !password
+    ) {
       return res.status(400).json({ error: "Name, email and password are required" });
+    }
+    if (!EMAIL_RE.test(email.trim())) {
+      return res.status(400).json({ error: "A valid email address is required" });
     }
     if (password.length < 8) {
       return res.status(400).json({ error: "Password must be at least 8 characters" });
     }
-    if (await findUserByEmail(email)) {
+    if (await findUserByEmail(email.trim())) {
       return res.status(409).json({ error: "An account with this email already exists" });
     }
-    const user = await createUser({ name, email, passwordHash: await hashPassword(password) });
+    const user = await createUser({
+      name: name.trim(), email: email.trim(), passwordHash: await hashPassword(password),
+    });
     return issueSession(res, 201, user);
   } catch (err) {
     return next(err);
@@ -29,7 +43,7 @@ export const register = async (req, res, next) => {
 export const login = async (req, res, next) => {
   try {
     const { email, password } = req.body ?? {};
-    if (!email || !password) {
+    if (typeof email !== "string" || typeof password !== "string" || !email || !password) {
       return res.status(400).json({ error: "Email and password are required" });
     }
     const user = await findUserByEmail(email);
