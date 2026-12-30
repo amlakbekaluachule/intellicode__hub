@@ -45,7 +45,15 @@ test("a hung OpenAI upstream is aborted at the configured timeout", async () => 
         );
         return;
       }
-      options.signal.addEventListener("abort", () => reject(options.signal.reason));
+      // A real hung upstream holds a socket open, which keeps the event
+      // loop alive until the abort lands. Mirror that with a ref'd timer:
+      // AbortSignal.timeout's own timer is unref'd, so without this the
+      // Node 20 test runner can cancel this test before the abort fires.
+      const socket = setTimeout(() => {}, 10000);
+      options.signal.addEventListener("abort", () => {
+        clearTimeout(socket);
+        reject(options.signal.reason);
+      });
     });
   const started = Date.now();
   await assert.rejects(
