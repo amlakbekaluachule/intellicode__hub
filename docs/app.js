@@ -14,6 +14,7 @@ const ICON_PATHS = {
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
   "source-control": '<circle cx="6" cy="5" r="2.4"/><circle cx="6" cy="19" r="2.4"/><circle cx="18" cy="7" r="2.4"/><path d="M6 7.4v9.2M18 9.4c0 5-6 3.4-9.4 6"/>',
   "run-debug": '<path d="M6 4.5v15l13-7.5Z"/><path d="M17.5 15.5a4 4 0 1 0 4 4"/>',
+  beaker: '<path d="M9.5 3h5M10.5 3v5.2L4.8 18a2.1 2.1 0 0 0 1.9 3.1h10.6A2.1 2.1 0 0 0 19.2 18L13.5 8.2V3"/><path d="M7.2 15h9.6"/>',
   extensions: '<path d="M9 3h6v6H9zM3 9h6v6H3zM15 9h6v6h-6zM9 15h6v6H9z"/>',
   graph: '<circle cx="6" cy="6" r="2.6"/><circle cx="18" cy="8" r="2.6"/><circle cx="11" cy="18" r="2.6"/><path d="m8.3 7 7 .7M7.3 8.4l2.4 7M16.4 10.2l-3.8 5.6"/>',
   account: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5"/>',
@@ -404,8 +405,34 @@ const state = {
   apiToken: "",
   notifications: [],
   output: [],
-  terminal: [],
   findIndex: -1,
+  /* ── workbench feature state (testing / debug / terminals / folds …) ── */
+  breakpoints: {},        // path -> Set<0-based line>
+  watches: [],             // watch expression strings, in order added
+  watchValues: {},         // expr -> { valueText, error }
+  debugConfig: "run",      // "run" | "debug" | "problem"
+  lastRun: null,           // { path, globals, resultText, error, errorLine, durationMs }
+  running: false,
+  debugLog: [],            // { ts, text, kind } — Debug Console entries
+  testing: {},             // problemId -> { results, passed, total, path }
+  testingExpanded: new Set(),
+  testingBusy: null,       // problemId currently being judged from Testing view
+  terminals: [{ id: 1, lines: [] }],
+  activeTerminal: 0,
+  termSeq: 1,
+  recent: [],              // recently opened paths, most recent first
+  folds: {},               // path -> Set<0-based fold start line>
+  multi: [],               // extra multi-cursor selections {start,end}
+  findOpts: { matchCase: false, wholeWord: false, regex: false },
+  replaceOpen: false,
+  splitPath: null,         // file shown in the (editable) split editor
+  route: "home", // "home" | "ide" | "problems" | "problem" | "docs" | "settings"
+  problemId: null, // active problem id when route is "problem"
+  problemsQuery: "",
+  problemsDifficulty: "All",
+  problemsTopic: "All",
+  judge: null, // { problemId, path, results, passed, total } — only ever set from ICHRunner.judge
+  judging: false,
 };
 let analysis = null;      // analysis of active file
 let allAnalysis = {};     // path -> analysis
@@ -790,6 +817,7 @@ const VIEWS = [
   { id: "search", title: "SEARCH", icon: "search", label: "Search (Ctrl+Shift+F)" },
   { id: "scm", title: "SOURCE CONTROL", icon: "source-control", label: "Source Control (Ctrl+Shift+G)" },
   { id: "run", title: "RUN AND DEBUG", icon: "run-debug", label: "Run and Debug (Ctrl+Shift+D)" },
+  { id: "testing", title: "TESTING", icon: "beaker", label: "Testing (Ctrl+Shift+T)" },
   { id: "extensions", title: "EXTENSIONS", icon: "extensions", label: "Extensions (Ctrl+Shift+X)" },
   { id: "metrics", title: "INTELLICODE", icon: "graph", label: "Intellicode: Metrics & Call Graph" },
 ];
@@ -826,6 +854,13 @@ function setView(view) {
   $("sidebar").hidden = !state.sidebarOpen;
   $("sidebar").classList.toggle("mobile-open", state.sidebarOpen);
 }
+function showView(view) {
+  state.view = view;
+  state.sidebarOpen = true;
+  renderSidebar(); renderActivity();
+  $("sidebar").hidden = false;
+  $("sidebar").classList.toggle("mobile-open", true);
+}
 
 /* ───────────────────────── sidebar views ───────────────────────── */
 function renderSidebar() {
@@ -836,6 +871,7 @@ function renderSidebar() {
     search: [["refresh", "refresh", "Refresh"]],
     scm: [["refresh", "refresh", "Refresh"]],
     run: [["add", "add", "Add Configuration…"]],
+    testing: [["run-all-tests", "play", "Run All Tests"]],
     extensions: [["refresh", "refresh", "Refresh"]],
     metrics: [["export", "download", "Export Report (JSON)"]],
   }[state.view] || [];
@@ -849,6 +885,7 @@ function renderSidebar() {
   else if (state.view === "search") body.innerHTML = searchHtml();
   else if (state.view === "scm") body.innerHTML = scmHtml();
   else if (state.view === "run") body.innerHTML = runHtml();
+  else if (state.view === "testing") body.innerHTML = testingHtml();
   else if (state.view === "extensions") body.innerHTML = extensionsHtml();
   else body.innerHTML = metricsHtml();
   wireSidebar(body);
@@ -867,6 +904,7 @@ function sidebarAction(action) {
     analyseAll(); openFile(path); notify("File created", path, "success");
   }
   if (action === "export") exportReport();
+  if (action === "run-all-tests") runAllTests();
   if (action === "add") { openFile("package.json"); notify("launch.json", "Run configurations live alongside package.json in this demo.", "info"); }
 }
 
@@ -971,20 +1009,263 @@ function scmHtml() {
     ${unstaged.length ? `<div class="tree-section"><div class="tree-section-head">Changes</div>${unstaged.map((f) => row(f, false)).join("")}</div>` : ""}
     ${!dirty.length ? `<p class="side-note">No changes. Edit a file and it will appear here — try fixing the <code>eval()</code> in orders.js.</p>` : ""}`;
 }
+function fmtVal(v) {
+  try { if (window.ICHRunner?.formatValue) return window.ICHRunner.formatValue(v); } catch { /* fall through */ }
+  try { const s = JSON.stringify(v); return s === undefined ? String(v) : s; } catch { return String(v); }
+}
+function judgeResultsHtml(problem) {
+  const j = state.judge;
+  if (!j || j.problemId !== problem.id || j.path !== state.activePath) return "";
+  const rows = j.results.map((r, i) => {
+    const c = problem.cases[i] || {};
+    if (c.hidden) {
+      return `<div class="judge-row ${r.pass ? "pass" : "fail"}">
+        <span class="judge-mark">${r.pass ? "✓" : "✗"}</span>
+        <span class="grow">${escapeHtml(r.name)} <span class="judge-hidden">hidden — pass/fail only</span></span>
+        <span>${r.pass ? "Passed" : "Failed"}</span></div>`;
+    }
+    return `<div class="judge-row ${r.pass ? "pass" : "fail"}">
+      <span class="judge-mark">${r.pass ? "✓" : "✗"}</span>
+      <span class="grow">${escapeHtml(r.name)}<br />
+        <span class="judge-detail">expected ${escapeHtml(fmtVal(r.expected))} · got ${escapeHtml(fmtVal(r.actual))}${r.error ? `<br />error: ${escapeHtml(String(r.error))}` : ""}</span></span>
+      <span>${r.pass ? "Passed" : "Failed"}</span></div>`;
+  }).join("");
+  return `<div class="judge-results">
+    <p class="judge-summary">${j.passed}/${j.total} cases passed${j.passed === j.total ? " — problem solved." : "."}</p>
+    ${rows}</div>`;
+}
 function runHtml() {
-  const counts = problemCounts();
+  const activeFile = fileByPath(state.activePath);
+  const problem = activeFile?.problemId && window.ICHProblems ? window.ICHProblems.byId(activeFile.problemId) : null;
+  const cfg = state.debugConfig;
+  const problemSection = problem ? `
+  <div class="tree-section"><div class="tree-section-head">Problem — ${escapeHtml(problem.title)}</div>
+    <div class="side-pad">
+      <button type="button" class="vs-btn block" id="run-problem-tests" ${state.judging ? "disabled" : ""}>${state.judging ? "Running tests…" : "Run Problem Tests"}</button>
+      <p class="side-note" style="padding:4px 0">${problem.cases.length} case(s) judged by the sandboxed runner against this file. <a href="#/problems/${problem.id}" class="run-problem-link">View problem statement</a></p>
+    </div>
+    ${judgeResultsHtml(problem)}
+  </div>` : "";
+  const last = state.lastRun && state.lastRun.path === state.activePath ? state.lastRun : null;
+  const varEntries = last ? Object.entries(last.globals || {}) : [];
+  const variablesHtml = last
+    ? (varEntries.map(([k, v]) => `<div class="dbg-row"><span class="dbg-name">${escapeHtml(k)}</span><span class="dbg-val">${escapeHtml(String(v))}</span></div>`).join("")
+      + (last.resultText != null ? `<div class="dbg-row"><span class="dbg-name">(return value)</span><span class="dbg-val">${escapeHtml(last.resultText)}</span></div>` : "")
+      || `<p class="side-note">The run captured no top-level values.</p>`)
+    : `<p class="side-note">Run or debug the active file to inspect its top-level values here.</p>`;
+  const watchHtml = state.watches.length ? state.watches.map((expr, i) => {
+    const r = state.watchValues[expr];
+    const val = !r ? "— (run to evaluate)" : r.error ? String(r.error) : (r.valueText ?? "undefined");
+    return `<div class="dbg-row"><span class="dbg-name">${escapeHtml(expr)}</span>
+      <span class="dbg-val ${r && r.error ? "err" : ""}">${escapeHtml(val)}</span>
+      <button type="button" data-watch-remove="${i}" title="Remove watch expression">×</button></div>`;
+  }).join("") : `<p class="side-note">No watch expressions yet. Add one below — it is evaluated against the active file after every run.</p>`;
+  const framesHtml = analysis.functions.length ? analysis.functions.map((fn, idx) => {
+    const isErr = !!(last && last.errorLine && last.errorLine - 1 >= fn.line && last.errorLine - 1 <= fn.endLine);
+    const isTop = !isErr && !(last && last.errorLine) && idx === 0;
+    return `<button type="button" class="dbg-frame ${isErr ? "error-frame" : isTop ? "current" : ""}" data-jump="${fn.line}" title="Go to ${escapeHtml(fn.name)}">
+      <span class="grow">${escapeHtml(fn.name)}${isErr ? " — stopped here (error line)" : isTop ? " — top frame" : ""}</span>
+      <span class="dbg-loc">${escapeHtml(activeFile.name)}:${fn.line + 1}</span></button>`;
+  }).join("") : `<p class="side-note">No functions in the active file, so no frames.</p>`;
+  const bpList = Object.entries(state.breakpoints)
+    .flatMap(([path, set]) => [...set].sort((a, b) => a - b).map((line) => ({ path, line })));
+  const bpHtml = bpList.length ? bpList.map(({ path, line }) => `
+    <div class="dbg-row"><span class="bp-dot on"></span>
+      <button type="button" class="grow dbg-bp" data-bp-jump="${path}:${line}" title="Go to breakpoint">${escapeHtml(fileByPath(path)?.name || path)}:${line + 1}</button>
+      <button type="button" data-bp-remove="${path}:${line}" title="Remove breakpoint">×</button></div>`).join("")
+    : `<p class="side-note">No breakpoints. Click a line number in the editor gutter to set one.</p>`;
   return `<div class="side-pad">
-    <button type="button" class="vs-btn block" id="run-analysis">${icon("play")} Run Analysis</button>
+    <label class="run-config-label" for="run-config">Configuration</label>
+    <select id="run-config" class="side-input" aria-label="Run configuration">
+      <option value="run" ${cfg === "run" ? "selected" : ""}>Run Current File</option>
+      <option value="debug" ${cfg === "debug" ? "selected" : ""}>Debug Current File</option>
+      <option value="problem" ${cfg === "problem" ? "selected" : ""} ${problem ? "" : "disabled"}>Run Problem Tests${problem ? "" : " (open a problem file first)"}</option>
+    </select>
+    <button type="button" class="vs-btn block" id="run-start" ${state.running ? "disabled" : ""}>${icon("play")} ${state.running ? "Running…" : "Start (F5)"}</button>
+    <button type="button" class="vs-btn secondary block" id="run-analysis">Run Analysis</button>
     <button type="button" class="vs-btn secondary block" id="run-tests">Run Test Suite (simulated)</button>
-    <button type="button" class="vs-btn secondary block" id="run-debug">Debug Current File</button>
-  </div>
-  <div class="tree-section"><div class="tree-section-head">Breakpoints</div>
-    <p class="side-note">${counts.errors} error(s), ${counts.warnings} warning(s) across the workspace.
-    Errors act as breakpoints in this demo — open Problems to inspect them.</p></div>
-  <div class="tree-section"><div class="tree-section-head">Call Stack</div>
-    <p class="side-note">${analysis.functions.length
-      ? analysis.functions.slice(0, 5).map((f) => `${escapeHtml(f.name)} — ${escapeHtml(fileByPath(state.activePath).name)}:${f.line + 1}`).join("<br />")
-      : "No stack frames in the active file."}</p></div>`;
+    ${last ? `<p class="side-note" style="padding:4px 0">Last run: ${escapeHtml(activeFile.name)} in ${last.durationMs}ms${last.error ? ` — <span class="dbg-err-text">${escapeHtml(String(last.error))}</span>` : " — completed."}</p>` : ""}
+  </div>${problemSection}
+  <div class="tree-section"><div class="tree-section-head">Variables</div>${variablesHtml}</div>
+  <div class="tree-section"><div class="tree-section-head">Watch</div>${watchHtml}
+    <div class="watch-add"><input class="side-input" id="watch-input" type="text" placeholder="Add expression, e.g. totalWeight" aria-label="Watch expression" />
+    <button type="button" class="vs-btn secondary" id="watch-add">Add</button></div></div>
+  <div class="tree-section"><div class="tree-section-head">Call Stack</div>${framesHtml}</div>
+  <div class="tree-section"><div class="tree-section-head">Breakpoints</div>${bpHtml}
+    <p class="side-note">Breakpoints are hit-tested against run errors in this browser demo — the sandbox is not steppable, so a debug run reports “Paused on breakpoint line N” only when the run's error line matches a breakpoint.</p></div>`;
+}
+
+/* ───────────────────────── Testing view ───────────────────────── */
+function testingHtml() {
+  const list = window.ICHProblems?.list || [];
+  if (!list.length) return `<p class="side-note">The problem set did not load.</p>`;
+  const rows = list.map((p) => {
+    const file = FILES.find((f) => f.problemId === p.id);
+    const res = state.testing[p.id];
+    const expanded = state.testingExpanded.has(p.id);
+    let status;
+    if (!file) status = `<span class="test-status not-open">Open in IDE to write your solution</span>
+      <button type="button" class="vs-btn secondary test-open" data-test-open="${p.id}">Open in IDE</button>`;
+    else if (state.testingBusy === p.id) status = `<span class="test-status">Running…</span>`;
+    else if (res) status = `<span class="test-status ${res.passed === res.total ? "pass" : "fail"}">${res.passed}/${res.total} passed</span>
+      <button type="button" class="vs-btn secondary test-open" data-test-toggle="${p.id}">${expanded ? "Hide cases" : "Show cases"}</button>`;
+    else status = `<span class="test-status">Not run yet — ${escapeHtml(file.name)}</span>`;
+    let cases = "";
+    if (file && res && expanded) {
+      cases = `<div class="test-cases">` + res.results.map((r, i) => {
+        const c = p.cases[i] || {};
+        if (c.hidden) {
+          return `<div class="judge-row ${r.pass ? "pass" : "fail"}"><span class="judge-mark">${r.pass ? "✓" : "✗"}</span>
+            <span class="grow">${escapeHtml(r.name)} <span class="judge-hidden">hidden — pass/fail only</span></span><span>${r.pass ? "Passed" : "Failed"}</span></div>`;
+        }
+        return `<div class="judge-row ${r.pass ? "pass" : "fail"}"><span class="judge-mark">${r.pass ? "✓" : "✗"}</span>
+          <span class="grow">${escapeHtml(r.name)}<br /><span class="judge-detail">expected ${escapeHtml(fmtVal(r.expected))} · got ${escapeHtml(fmtVal(r.actual))}${r.error ? `<br />error: ${escapeHtml(String(r.error))}` : ""}</span></span><span>${r.pass ? "Passed" : "Failed"}</span></div>`;
+      }).join("") + `</div>`;
+    }
+    return `<div class="test-row">
+      <div class="test-head">
+        <span class="grow"><b>${escapeHtml(p.title)}</b> <span class="test-diff diff-${p.difficulty.toLowerCase()}">${escapeHtml(p.difficulty)}</span></span>
+        <button type="button" class="vs-btn test-run" data-test-run="${p.id}" ${file && state.testingBusy !== p.id ? "" : "disabled"} title="${file ? "Run this problem's tests against the open file" : "Open the problem in the IDE first"}">▶ Run</button>
+      </div>
+      <div class="test-meta">${status}</div>${cases}</div>`;
+  }).join("");
+  const openCount = list.filter((p) => FILES.some((f) => f.problemId === p.id)).length;
+  return `<p class="side-note" style="padding-bottom:0">${openCount}/${list.length} problem(s) open in the IDE. Tests judge the open file's current code — starter code is never judged silently.</p>${rows}`;
+}
+async function runTestingProblem(id) {
+  const problem = window.ICHProblems?.byId(id);
+  if (!problem) return;
+  const file = FILES.find((f) => f.problemId === id);
+  if (!file) { notify("Testing", `${problem.title} is not open in the IDE — open it to write your solution first.`, "info"); return; }
+  if (!window.ICHRunner?.judge) { notify("Runner unavailable", "The sandboxed runner did not load, so tests were not run.", "error"); return; }
+  if (state.testingBusy) return;
+  state.testingBusy = id;
+  if (state.view === "testing") renderSidebar();
+  try {
+    const outcome = await window.ICHRunner.judge(file.code, problem.cases);
+    state.testing[id] = { results: outcome.results, passed: outcome.passed, total: outcome.total, path: file.path };
+    state.testingExpanded.add(id);
+    logOutput(`[test] ${problem.title}: ${outcome.passed}/${outcome.total} cases passed.`);
+  } catch (err) {
+    logOutput(`[test] ${problem.title}: judge failed — ${err?.message || err}`);
+    notify("Testing failed to run", String(err?.message || err), "error");
+  } finally {
+    state.testingBusy = null;
+    if (state.view === "testing") renderSidebar();
+  }
+}
+async function runAllTests() {
+  const list = window.ICHProblems?.list || [];
+  const open = list.filter((p) => FILES.some((f) => f.problemId === p.id));
+  if (!open.length) {
+    setPanel("output", true);
+    logOutput("[test] Run All: no problem files are open in the IDE — nothing judged. Open a problem in the IDE to write your solution.");
+    notify("Testing", "No problem files are open in the IDE yet.", "info");
+    return;
+  }
+  let passed = 0; let total = 0;
+  for (const p of open) {
+    await runTestingProblem(p.id);
+    const r = state.testing[p.id];
+    if (r) { passed += r.passed; total += r.total; }
+  }
+  logOutput(`[test] Testing summary: ${passed}/${total} cases passed across ${open.length} problem(s).`);
+  notify("Testing complete", `${passed}/${total} cases passed across ${open.length} problem(s).`, passed === total ? "success" : "warning");
+}
+
+/* ───────────────────── run / debug engine ───────────────────── */
+function logDebug(text, kind = "log") {
+  state.debugLog.push({ ts: new Date().toTimeString().slice(0, 8), text: String(text), kind });
+  if (state.panelTab === "debug" && state.panelOpen) renderPanel();
+}
+async function evaluateWatches() {
+  if (!window.ICHRunner?.evalExpression || !state.watches.length) return;
+  const file = fileByPath(state.activePath);
+  if (!file) return;
+  for (const expr of state.watches) {
+    try {
+      const r = await window.ICHRunner.evalExpression(file.code, expr);
+      state.watchValues[expr] = { valueText: r.valueText, error: r.error ? String(r.error) : null };
+    } catch (err) {
+      state.watchValues[expr] = { valueText: null, error: String(err?.message || err) };
+    }
+  }
+}
+async function runFile(debug = false) {
+  const file = fileByPath(state.activePath);
+  if (!file) return;
+  if (!window.ICHRunner?.run) { notify("Runner unavailable", "The sandboxed runner did not load, so the file was not run.", "error"); return; }
+  if (state.running) return;
+  state.running = true;
+  if (state.view === "run") renderSidebar();
+  setPanel("debug", true);
+  logDebug(`${debug ? "Debugging" : "Running"} ${file.path}…`, "meta");
+  try {
+    const res = await window.ICHRunner.run(file.code, { evalLastExpression: true });
+    for (const l of res.logs || []) {
+      logDebug(l.text, l.type === "error" ? "error" : l.type === "warn" ? "warning" : "log");
+      logOutput(`[${file.name}] ${l.text}`);
+    }
+    const m = res.error ? String(res.error).match(/line (\d+)/) : null;
+    const errorLine = m ? Number(m[1]) : null;
+    state.lastRun = {
+      path: file.path, globals: res.globals || {},
+      resultText: res.resultText ?? null, error: res.error || null,
+      errorLine, durationMs: res.durationMs,
+    };
+    if (res.error) {
+      logDebug(String(res.error), "error");
+      logOutput(`[run] ${file.path}: ${res.error}`);
+    }
+    const bps = state.breakpoints[file.path] || new Set();
+    if (debug && errorLine && bps.has(errorLine - 1)) {
+      logDebug(`Paused on breakpoint line ${errorLine}`, "meta");
+    } else if (debug) {
+      logDebug(`Run completed in ${res.durationMs}ms — no breakpoint was hit (breakpoints are hit-tested against run errors in this demo).`, "meta");
+    } else {
+      logDebug(`Finished in ${res.durationMs}ms.`, "meta");
+    }
+    if (res.error) notify("Run failed", String(res.error), "error");
+    else notify(debug ? "Debug run finished" : "Run finished", `${file.name} — ${res.durationMs}ms`, "success");
+  } catch (err) {
+    const msg = String(err?.message || err);
+    state.lastRun = { path: file.path, globals: {}, resultText: null, error: msg, errorLine: null, durationMs: 0 };
+    logDebug(msg, "error");
+    notify("Run failed", msg, "error");
+  } finally {
+    state.running = false;
+    await evaluateWatches();
+    if (state.view === "run") renderSidebar();
+    renderPanel(); renderStatus();
+  }
+}
+async function startRun(config = state.debugConfig) {
+  state.debugConfig = config;
+  if (config === "problem") { await runProblemTests(); return; }
+  await runFile(config === "debug");
+}
+async function debugEval(rawExpr) {
+  const expr = (rawExpr || "").trim();
+  if (!expr) return;
+  logDebug(`> ${expr}`, "input");
+  if (!window.ICHRunner?.evalExpression) { logDebug("Runner unavailable.", "error"); return; }
+  const file = fileByPath(state.activePath);
+  try {
+    const r = await window.ICHRunner.evalExpression(file.code, expr);
+    logDebug(r.error ? String(r.error) : (r.valueText ?? "undefined"), r.error ? "error" : "result");
+  } catch (err) {
+    logDebug(String(err?.message || err), "error");
+  }
+  renderPanel();
+  const input = $("debug-input");
+  if (input) input.focus();
+}
+function addWatch(expr) {
+  const v = (expr || "").trim();
+  if (!v) return;
+  if (!state.watches.includes(v)) state.watches.push(v);
+  evaluateWatches().then(() => { if (state.view === "run") renderSidebar(); });
+  if (state.view === "run") renderSidebar();
 }
 function extensionsHtml() {
   const exts = [
@@ -1128,13 +1409,56 @@ function wireSidebar(body) {
   if (runA) runA.addEventListener("click", () => runAnalysis(true));
   const runT = $("run-tests");
   if (runT) runT.addEventListener("click", runTests);
-  const runD = $("run-debug");
-  if (runD) runD.addEventListener("click", () => {
-    setPanel("output", true);
-    logOutput(`[debug] Attaching to ${state.activePath}…`);
-    logOutput(`[debug] ${analysis.functions.length} function(s), health ${analysis.scores.health}/100, ${analysis.smells.length} problem(s).`);
-    logOutput("[debug] Session ended (demo).");
-  });
+  const runP = $("run-problem-tests");
+  if (runP) runP.addEventListener("click", runProblemTests);
+  const runCfg = $("run-config");
+  if (runCfg) runCfg.addEventListener("change", () => { state.debugConfig = runCfg.value; renderSidebar(); });
+  const runStart = $("run-start");
+  if (runStart) runStart.addEventListener("click", () => startRun(state.debugConfig));
+  const watchAdd = $("watch-add");
+  if (watchAdd) watchAdd.addEventListener("click", () => addWatch($("watch-input")?.value));
+  const watchInput = $("watch-input");
+  if (watchInput) watchInput.addEventListener("keydown", (e) => { if (e.key === "Enter") addWatch(watchInput.value); });
+  body.querySelectorAll("[data-watch-remove]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [removed] = state.watches.splice(Number(el.dataset.watchRemove), 1);
+      if (removed) delete state.watchValues[removed];
+      renderSidebar();
+    }));
+  body.querySelectorAll("[data-bp-jump]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [path, line] = el.dataset.bpJump.split(/:(?=\d+$)/);
+      openFile(path); jumpToLine(Number(line));
+    }));
+  body.querySelectorAll("[data-bp-remove]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [path, line] = el.dataset.bpRemove.split(/:(?=\d+$)/);
+      state.breakpoints[path]?.delete(Number(line));
+      renderGutter(); renderSidebar();
+    }));
+  body.querySelectorAll("[data-test-run]").forEach((el) =>
+    el.addEventListener("click", () => runTestingProblem(el.dataset.testRun)));
+  body.querySelectorAll("[data-test-open]").forEach((el) =>
+    el.addEventListener("click", () => openProblemInIde(el.dataset.testOpen)));
+  body.querySelectorAll("[data-test-toggle]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const id = el.dataset.testToggle;
+      state.testingExpanded.has(id) ? state.testingExpanded.delete(id) : state.testingExpanded.add(id);
+      renderSidebar();
+    }));
+  if (state.view === "explorer") {
+    body.querySelectorAll(".tree-row[data-open]").forEach((el) =>
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        const path = el.dataset.open;
+        showContextMenu(e.clientX, e.clientY, [
+          { label: "Open", run: () => openFile(path) },
+          { label: "Open to the Side", run: () => openToSide(path) },
+          "-",
+          { label: "Delete File", run: () => deleteFile(path) },
+        ]);
+      }));
+  }
   body.querySelectorAll("[data-ext]").forEach((el) =>
     el.addEventListener("click", () => toggleExtension(el.dataset.ext)));
   const extSearch = $("ext-search");
@@ -1181,6 +1505,34 @@ function runAnalysis(announce = false) {
   if (announce) notify("Analysis complete", `${counts.total} problem(s) across ${FILES.length} files.`, counts.errors ? "warning" : "success");
   renderAll();
 }
+async function runProblemTests() {
+  const file = fileByPath(state.activePath);
+  const problem = file?.problemId && window.ICHProblems ? window.ICHProblems.byId(file.problemId) : null;
+  if (!problem || state.judging) return;
+  if (!window.ICHRunner?.judge) {
+    notify("Runner unavailable", "The sandboxed runner did not load, so tests were not run.", "error");
+    return;
+  }
+  state.judging = true;
+  if (state.view === "run") renderSidebar();
+  try {
+    const outcome = await window.ICHRunner.judge(file.code, problem.cases);
+    state.judge = {
+      problemId: problem.id, path: file.path,
+      results: outcome.results, passed: outcome.passed, total: outcome.total,
+    };
+    logOutput(`[problem] ${problem.title}: ${outcome.passed}/${outcome.total} cases passed.`);
+    notify("Problem tests finished", `${problem.title} — ${outcome.passed}/${outcome.total} cases passed.`,
+      outcome.passed === outcome.total ? "success" : "warning");
+  } catch (err) {
+    logOutput(`[problem] ${problem.title}: judge failed — ${err?.message || err}`);
+    notify("Problem tests failed to run", String(err?.message || err), "error");
+  } finally {
+    state.judging = false;
+    if (state.view === "run") renderSidebar();
+    renderPanel();
+  }
+}
 function runTests() {
   setPanel("output", true);
   logOutput("[test] Running workspace test suite (simulated)…");
@@ -1215,8 +1567,358 @@ async function copyMarkdown() {
   catch { notify("Copy failed", "Clipboard is unavailable in this context.", "error"); }
 }
 
+/* ───────────────────────── code folding ─────────────────────────
+   Folding is a DISPLAY transform only: file.code always holds the full,
+   unfolded source. The editor textarea shows display text (folded regions
+   collapsed to their first line + a "⋯ N lines" marker); any edit first
+   auto-unfolds everything, so file.code round-trips byte-exact and saving
+   while folded saves the full code. */
+let foldCache = { path: null, code: null, regions: null };
+function computeFoldRegions(code, language) {
+  const lines = code.split("\n");
+  const regions = new Map();
+  if (language === "python") {
+    lines.forEach((line, i) => {
+      if (!line.trimEnd().endsWith(":")) return;
+      const indent = line.match(/^\s*/)[0].length;
+      let end = -1;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        if (!lines[j].trim()) continue;
+        if (lines[j].match(/^\s*/)[0].length <= indent) break;
+        end = j;
+      }
+      if (end > i) regions.set(i, end);
+    });
+    return regions;
+  }
+  if (language === "markdown" || language === "json") return regions;
+  lines.forEach((line, i) => {
+    if (!line.includes("{")) return;
+    let depth = 0; let started = false; let end = -1;
+    for (let j = i; j < lines.length; j += 1) {
+      for (const ch of lines[j]) {
+        if (ch === "{") { depth += 1; started = true; }
+        else if (ch === "}") depth -= 1;
+      }
+      if (started && depth <= 0) { end = j; break; }
+    }
+    if (end > i) regions.set(i, end);
+  });
+  return regions;
+}
+function foldRegions(f) {
+  if (foldCache.path === f.path && foldCache.code === f.code) return foldCache.regions;
+  const regions = computeFoldRegions(f.code, f.language);
+  foldCache = { path: f.path, code: f.code, regions };
+  return regions;
+}
+function displayInfo(f) {
+  const folds = state.folds[f.path];
+  if (!folds || !folds.size) return null;
+  const regions = foldRegions(f);
+  const lines = f.code.split("\n");
+  const hidden = new Set(); const starts = new Map();
+  for (const s of folds) {
+    const e = regions.get(s);
+    if (e == null || e <= s) continue;
+    starts.set(s, e - s);
+    for (let i = s + 1; i <= e; i += 1) hidden.add(i);
+  }
+  if (!starts.size) return null;
+  const visible = [];
+  lines.forEach((text, i) => {
+    if (!hidden.has(i)) visible.push({ orig: i, text: starts.has(i) ? `${text} ⋯ ${starts.get(i)} lines` : text });
+  });
+  return { visible, starts, hidden, text: visible.map((v) => v.text).join("\n") };
+}
+function toggleFold(line) {
+  const f = fileByPath(state.activePath);
+  if (!f) return;
+  const set = state.folds[f.path] || (state.folds[f.path] = new Set());
+  set.has(line) ? set.delete(line) : set.add(line);
+  state.multi = [];
+  renderEditor();
+}
+function unfoldAllFolds(path) {
+  if (state.folds[path]) state.folds[path].clear();
+  if (path === state.activePath) renderEditor();
+}
+/* Map a character offset in the folded display text back to the real code,
+   so an edit that starts while folded lands at the right place after the
+   auto-unfold. */
+function displayOffsetToReal(f, di, dispOffset) {
+  const dispLines = di.text.split("\n");
+  const realLines = f.code.split("\n");
+  let acc = 0;
+  for (let d = 0; d < dispLines.length; d += 1) {
+    const orig = di.visible[d].orig;
+    const realStart = realLines.slice(0, orig).reduce((s, l) => s + l.length + 1, 0);
+    if (dispOffset <= acc + dispLines[d].length) {
+      return realStart + Math.min(dispOffset - acc, realLines[orig].length);
+    }
+    acc += dispLines[d].length + 1;
+  }
+  return f.code.length;
+}
+function unfoldForEdit() {
+  const f = fileByPath(state.activePath);
+  if (!f) return false;
+  const di = displayInfo(f);
+  if (!di) return false;
+  const ed = $("editor");
+  const realStart = displayOffsetToReal(f, di, ed.selectionStart || 0);
+  const realEnd = displayOffsetToReal(f, di, ed.selectionEnd || 0);
+  state.folds[f.path].clear();
+  ed.value = f.code;
+  paintHighlight(); renderGutter();
+  try { ed.setSelectionRange(realStart, Math.max(realStart, realEnd)); } catch { /* jsdom */ }
+  return true;
+}
+function toggleBreakpoint(line) {
+  const f = fileByPath(state.activePath);
+  if (!f) return;
+  const set = state.breakpoints[f.path] || (state.breakpoints[f.path] = new Set());
+  set.has(line) ? set.delete(line) : set.add(line);
+  renderGutter();
+  if (state.view === "run") renderSidebar();
+}
+
+/* ───────────────────────── multi-cursor ───────────────────────── */
+function allSelections() {
+  const ed = $("editor");
+  const main = { start: ed.selectionStart || 0, end: ed.selectionEnd || 0 };
+  const all = [main, ...state.multi].filter((s) => s.end >= s.start);
+  all.sort((a, b) => a.start - b.start || a.end - b.end);
+  return all;
+}
+function highlightMulti(code, language) {
+  const sels = allSelections();
+  if (!sels.length) return highlight(code, language);
+  let out = ""; let last = 0;
+  const push = (chunk, selected) => {
+    if (!chunk) return;
+    let h = highlight(chunk, language);
+    if (h.endsWith("\n")) h = h.slice(0, -1);
+    out += selected ? `<span class="multi-sel">${h}</span>` : h;
+  };
+  for (const s of sels) {
+    if (s.start < last) continue;
+    push(code.slice(last, s.start), false);
+    push(code.slice(s.start, s.end), true);
+    last = s.end;
+  }
+  push(code.slice(last), false);
+  return out + "\n";
+}
+function paintHighlight() {
+  const f = fileByPath(state.activePath);
+  if (!f) return;
+  const di = displayInfo(f);
+  const el = $("highlight-code");
+  if (!el) return;
+  el.innerHTML = (!di && state.multi.length)
+    ? highlightMulti(f.code, f.language)
+    : highlight(di ? di.text : f.code, f.language);
+}
+function collapseMulti() {
+  if (!state.multi.length) return;
+  state.multi = [];
+  paintHighlight();
+}
+function addNextOccurrence() {
+  const ed = $("editor");
+  const f = fileByPath(state.activePath);
+  if (!f) return;
+  if (displayInfo(f)) unfoldForEdit();
+  let ss = ed.selectionStart || 0; let se = ed.selectionEnd || 0;
+  const text = ed.value;
+  if (ss === se) {
+    let a = ss; let b = se;
+    while (a > 0 && /[\w$]/.test(text[a - 1])) a -= 1;
+    while (b < text.length && /[\w$]/.test(text[b])) b += 1;
+    if (a === b) return;
+    try { ed.setSelectionRange(a, b); } catch { /* jsdom */ }
+    ss = a; se = b;
+  }
+  const word = text.slice(ss, se);
+  if (!word) return;
+  const existing = allSelections();
+  if (existing.length >= 50) { notify("Multi-cursor", "Capped at 50 selections.", "info"); return; }
+  const occ = [];
+  let i = text.indexOf(word);
+  while (i >= 0) { occ.push({ start: i, end: i + word.length }); i = text.indexOf(word, i + Math.max(1, word.length)); }
+  const isSel = (o) => existing.some((s) => s.start === o.start && s.end === o.end);
+  const next = occ.find((o) => o.start > ss && !isSel(o)) || occ.find((o) => !isSel(o));
+  if (!next) { notify("Multi-cursor", `No more occurrences of “${word}”.`, "info"); return; }
+  state.multi = existing.filter((s) => !(s.start === next.start && s.end === next.end));
+  try { ed.setSelectionRange(next.start, next.end); } catch { /* jsdom */ }
+  paintHighlight(); renderStatus();
+}
+/* Apply one keystroke to every selection at once. Returns true when handled. */
+function multiEditKey(e) {
+  if (!state.multi.length) return false;
+  let insert = null; let mode = "insert";
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) insert = e.key;
+  else if (e.key === "Enter") insert = "\n";
+  else if (e.key === "Tab") insert = " ".repeat(state.prefs.tabSize);
+  else if (e.key === "Backspace") mode = "back";
+  else if (e.key === "Delete") mode = "fwd";
+  else return false;
+  e.preventDefault();
+  const ed = $("editor");
+  const sels = allSelections().sort((a, b) => b.start - a.start);
+  let text = ed.value;
+  const placed = [];
+  for (const s of sels) {
+    let from = s.start; let to = s.end; let ins = insert;
+    if (mode === "back") { if (from === to) from = Math.max(0, from - 1); ins = ""; }
+    if (mode === "fwd") { if (from === to) to = Math.min(text.length, to + 1); ins = ""; }
+    text = text.slice(0, from) + ins + text.slice(to);
+    placed.push({ start: from + ins.length, end: from + ins.length });
+  }
+  placed.sort((a, b) => a.start - b.start);
+  ed.value = text;
+  const main = placed[placed.length - 1];
+  state.multi = placed.slice(0, -1);
+  try { ed.setSelectionRange(main.start, main.end); } catch { /* jsdom */ }
+  ed.dispatchEvent(new Event("input"));
+  paintHighlight();
+  return true;
+}
+
+/* ───────────────────────── context menus ───────────────────────── */
+let ctxEl = null;
+function ctxOutside(e) { if (ctxEl && !ctxEl.contains(e.target)) closeContextMenu(); }
+function closeContextMenu() {
+  if (ctxEl) { ctxEl.remove(); ctxEl = null; }
+  document.removeEventListener("mousedown", ctxOutside, true);
+}
+function showContextMenu(x, y, items) {
+  closeContextMenu(); closeMenu();
+  ctxEl = document.createElement("div");
+  ctxEl.className = "ctx-menu";
+  ctxEl.setAttribute("role", "menu");
+  ctxEl.innerHTML = items.map((item, i) => item === "-"
+    ? '<div class="menu-sep"></div>'
+    : `<button type="button" role="menuitem" data-ctx="${i}" ${item.disabled ? "disabled" : ""}><span>${escapeHtml(item.label)}</span>${item.key ? `<span class="menu-key">${escapeHtml(item.key)}</span>` : ""}</button>`).join("");
+  document.body.appendChild(ctxEl);
+  const w = ctxEl.offsetWidth || 240; const h = ctxEl.offsetHeight || 200;
+  ctxEl.style.left = `${Math.max(4, Math.min(x, window.innerWidth - w - 8))}px`;
+  ctxEl.style.top = `${Math.max(4, Math.min(y, window.innerHeight - h - 8))}px`;
+  ctxEl.querySelectorAll("[data-ctx]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const item = items[Number(el.dataset.ctx)];
+      closeContextMenu();
+      if (item && item.run) item.run();
+    }));
+  ctxEl.addEventListener("keydown", (e) => {
+    const btns = [...ctxEl.querySelectorAll("[data-ctx]:not([disabled])")];
+    const idx = btns.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); (btns[idx + 1] || btns[0])?.focus(); }
+    if (e.key === "ArrowUp") { e.preventDefault(); (btns[idx - 1] || btns[btns.length - 1])?.focus(); }
+    if (e.key === "Escape") { e.stopPropagation(); closeContextMenu(); }
+  });
+  document.addEventListener("mousedown", ctxOutside, true);
+  const first = ctxEl.querySelector("[data-ctx]:not([disabled])");
+  if (first) first.focus();
+}
+async function clipWrite(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+  try { return !!document.execCommand("copy"); } catch { return false; }
+}
+function editorCut() {
+  const ed = $("editor");
+  if (displayInfo(fileByPath(state.activePath))) unfoldForEdit();
+  const s = ed.selectionStart || 0; const e2 = ed.selectionEnd || 0;
+  const text = ed.value.slice(s, e2);
+  if (text) clipWrite(text);
+  if (s !== e2) { try { ed.setRangeText("", s, e2, "end"); } catch { ed.value = ed.value.slice(0, s) + ed.value.slice(e2); } ed.dispatchEvent(new Event("input")); }
+}
+function editorCopy() {
+  const ed = $("editor");
+  const text = ed.value.slice(ed.selectionStart || 0, ed.selectionEnd || 0);
+  if (!text) { notify("Copy", "Nothing is selected.", "info"); return; }
+  clipWrite(text).then((ok) => { if (!ok) notify("Copy failed", "Clipboard is unavailable in this context.", "error"); });
+}
+async function editorPaste() {
+  const ed = $("editor");
+  if (displayInfo(fileByPath(state.activePath))) unfoldForEdit();
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      try { ed.setRangeText(text, ed.selectionStart, ed.selectionEnd, "end"); }
+      catch { ed.value += text; }
+      ed.dispatchEvent(new Event("input"));
+      ed.focus();
+    }
+  } catch { notify("Paste unavailable", "Clipboard read is blocked here — Ctrl+V still works.", "warning"); }
+}
+function editorContextItems() {
+  return [
+    { label: "Cut", key: "Ctrl+X", run: editorCut },
+    { label: "Copy", key: "Ctrl+C", run: editorCopy },
+    { label: "Paste", key: "Ctrl+V", run: editorPaste },
+    "-",
+    { label: "Format Document", key: "Shift+Alt+F", run: formatDocument },
+    { label: "Run Current File", key: "F5", run: () => startRun("run") },
+    "-",
+    { label: "Find in File", key: "Ctrl+F", run: () => openFind() },
+    { label: "Open Command Palette", key: "Ctrl+K", run: () => openPalette() },
+  ];
+}
+
+/* ───────────────────────── file operations ───────────────────────── */
+function deleteFile(path) {
+  const idx = FILES.findIndex((f) => f.path === path);
+  if (idx < 0) return;
+  FILES.splice(idx, 1);
+  delete allAnalysis[path];
+  state.openTabs = state.openTabs.filter((p) => p !== path);
+  state.staged.delete(path);
+  delete state.breakpoints[path];
+  delete state.folds[path];
+  state.recent = state.recent.filter((p) => p !== path);
+  if (state.splitPath === path) { state.splitPath = null; state.splitOpen = false; }
+  if (!state.openTabs.length) state.openTabs = [FILES[0].path];
+  if (state.activePath === path) state.activePath = state.openTabs[state.openTabs.length - 1];
+  analyseAll();
+  logOutput(`[files] Deleted ${path}`);
+  notify("File deleted", path, "info");
+  renderAll();
+}
+function closeOthers(path) {
+  state.openTabs = [path];
+  state.specialTab = null;
+  state.activePath = path;
+  analysis = allAnalysis[path];
+  renderAll();
+}
+function closeAllTabs() {
+  state.openTabs = ["README.md"];
+  state.specialTab = null;
+  state.activePath = "README.md";
+  analysis = allAnalysis[state.activePath];
+  renderAll();
+}
+function closeSavedTabs() {
+  const keep = state.openTabs.filter((p) => fileByPath(p)?.dirty);
+  if (!keep.includes(state.activePath)) keep.push(state.activePath);
+  state.openTabs = keep.length ? keep : ["README.md"];
+  if (!state.openTabs.includes(state.activePath)) state.activePath = state.openTabs[state.openTabs.length - 1];
+  analysis = allAnalysis[state.activePath];
+  renderAll();
+}
+function openToSide(path) {
+  if (!fileByPath(path)) return;
+  if (!state.openTabs.includes(path)) state.openTabs.push(path);
+  state.splitPath = path;
+  state.splitOpen = true;
+  renderAll();
+}
+
 /* ───────────────────────── tabs / breadcrumbs / editor ───────────────────────── */
 const SPECIAL_TABS = {
+  welcome: { label: "Welcome", ico: "sparkle" },
   settings: { label: "Settings", ico: "gear" },
   profile: { label: "Profile", ico: "account" },
   "auth-signin": { label: "Sign in", ico: "account" },
@@ -1248,6 +1950,19 @@ function renderTabs() {
   });
   $("tabs").querySelectorAll("[data-close-tab]").forEach((el) =>
     el.addEventListener("click", (e) => { e.stopPropagation(); closeTab(el.dataset.closeTab); }));
+  $("tabs").querySelectorAll("[data-tab]").forEach((el) => {
+    if (el.dataset.tab === "__special") return;
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const path = el.dataset.tab;
+      showContextMenu(e.clientX, e.clientY, [
+        { label: "Close", key: "Ctrl+W", run: () => closeTab(path) },
+        { label: "Close Others", run: () => closeOthers(path) },
+        { label: "Close All", run: closeAllTabs },
+        { label: "Close Saved", run: closeSavedTabs },
+      ]);
+    });
+  });
   const cs = $("tabs").querySelector("[data-close-special]");
   if (cs) cs.addEventListener("click", closeSpecial);
 }
@@ -1255,6 +1970,8 @@ function openFile(path) {
   if (!state.openTabs.includes(path)) state.openTabs.push(path);
   state.activePath = path;
   state.specialTab = null;
+  state.multi = [];
+  state.recent = [path, ...state.recent.filter((p) => p !== path)].slice(0, 8);
   analysis = allAnalysis[path] || analyse(fileByPath(path).code, fileByPath(path).language);
   renderAll();
 }
@@ -1269,6 +1986,9 @@ function closeTab(path) {
   renderAll();
 }
 function openSpecial(kind) {
+  // Settings is a full page now (#/settings), not an in-editor tab — every
+  // entry point (gear menu, Ctrl+, palette, menus, terminal) routes there.
+  if (kind === "settings") { navigate("#/settings"); return; }
   state.specialTab = kind;
   renderAll();
 }
@@ -1333,25 +2053,43 @@ function renderEditor() {
   }
   pane.style.display = "";
   if (special) special.style.display = "none";
-  if (split) split.hidden = !state.splitOpen;
 
   const f = fileByPath(state.activePath);
   const ed = $("editor");
-  if (ed.value !== f.code) {
-    ed.value = f.code;
+  const di = displayInfo(f);
+  const expected = di ? di.text : f.code;
+  if (ed.value !== expected) {
+    ed.value = expected;
     if (document.activeElement !== ed) { try { ed.setSelectionRange(0, 0); } catch { /* ignore */ } }
     ed.scrollTop = 0; ed.scrollLeft = 0;
   }
-  $("highlight-code").innerHTML = highlight(f.code, f.language);
+  paintHighlight();
   renderGutter();
-  if (state.splitOpen) {
-    $("split-title").textContent = `${f.path} (preview)`;
-    $("split-code").innerHTML = highlight(f.code, f.language);
-  }
+  renderSplit();
   syncScroll(); drawMinimap();
+}
+/* The split pane is a real second editor bound to state.splitPath. Edits
+   there write to the same FILES store as the main editor. */
+function renderSplit() {
+  const pane = $("split-pane");
+  if (!pane) return;
+  pane.hidden = !state.splitOpen || !!state.specialTab;
+  if (!state.splitOpen) return;
+  const sf = fileByPath(state.splitPath || state.activePath);
+  if (!sf) return;
+  const title = $("split-title");
+  if (title) title.textContent = `${sf.path} (split)`;
+  const sed = $("split-editor");
+  if (sed) {
+    if (document.activeElement !== sed && sed.value !== sf.code) sed.value = sf.code;
+    sed.wrap = state.prefs.wordWrap ? "soft" : "off";
+  }
+  const sc = $("split-code");
+  if (sc) sc.innerHTML = highlight(sf.code, sf.language);
 }
 function renderGutter() {
   const a = analysis;
+  const f = fileByPath(state.activePath);
   const byLine = new Map();
   if (state.extensions.intellicode) {
     for (const s of a.smells) {
@@ -1359,15 +2097,29 @@ function renderGutter() {
       if (!prev || s.severity === "high") byLine.set(s.line, s);
     }
   }
-  const { line: cur } = cursorLineCol();
-  $("gutter").innerHTML = a.lines.map((_, i) => {
+  const di = displayInfo(f);
+  const regions = foldRegions(f);
+  const folds = state.folds[f.path] || new Set();
+  const bps = state.breakpoints[f.path] || new Set();
+  const dispLine = cursorLineCol().line; // 1-based, in display coordinates
+  const curOrig = di ? (di.visible[dispLine - 1]?.orig ?? -1) : dispLine - 1;
+  const rows = di ? di.visible : a.lines.map((_, i) => ({ orig: i }));
+  $("gutter").innerHTML = rows.map(({ orig: i }) => {
     const s = byLine.get(i);
     const diag = s ? `<button type="button" class="diag ${s.severity === "high" ? "error" : "warning"}"
       data-diag="${i}" title="${escapeHtml(s.title)} (line ${i + 1})"></button>` : "";
-    return `<div class="${i + 1 === cur ? "current" : ""}">${diag}${i + 1}</div>`;
+    const foldBtn = regions.has(i)
+      ? `<button type="button" class="fold-btn" data-fold="${i}" title="${folds.has(i) ? "Expand" : "Fold"} region (lines ${i + 1}–${regions.get(i) + 1})">${folds.has(i) ? "▸" : "▾"}</button>`
+      : '<span class="fold-ph"></span>';
+    return `<div class="gline ${i === curOrig ? "current" : ""}" data-gline="${i}" title="Line ${i + 1} — click to toggle a breakpoint">
+      <span class="bp-dot ${bps.has(i) ? "on" : ""}"></span>${foldBtn}${diag}<span class="lnum">${i + 1}</span></div>`;
   }).join("");
   $("gutter").querySelectorAll("[data-diag]").forEach((el) =>
-    el.addEventListener("click", () => { setPanel("problems", true); jumpToLine(Number(el.dataset.diag)); }));
+    el.addEventListener("click", (e) => { e.stopPropagation(); setPanel("problems", true); jumpToLine(Number(el.dataset.diag)); }));
+  $("gutter").querySelectorAll("[data-fold]").forEach((el) =>
+    el.addEventListener("click", (e) => { e.stopPropagation(); toggleFold(Number(el.dataset.fold)); }));
+  $("gutter").querySelectorAll("[data-gline]").forEach((el) =>
+    el.addEventListener("click", () => toggleBreakpoint(Number(el.dataset.gline))));
   $("gutter").scrollTop = $("editor").scrollTop;
 }
 function syncScroll() {
@@ -1381,6 +2133,16 @@ function syncScroll() {
 }
 function jumpToLine(line) {
   if (state.specialTab) state.specialTab = null;
+  // If the target line is hidden inside a fold, unfold that region first.
+  const f = fileByPath(state.activePath);
+  const folds = f && state.folds[f.path];
+  if (folds && folds.size) {
+    const regions = foldRegions(f);
+    for (const s of [...folds]) {
+      const e = regions.get(s);
+      if (e != null && line > s && line <= e) folds.delete(s);
+    }
+  }
   renderAll();
   const ed = $("editor");
   const lines = ed.value.split("\n");
@@ -1457,17 +2219,35 @@ function renderPanel() {
     body.innerHTML = `<div class="output-log">${state.output.map((o) =>
       `<div><span class="ts">[${o.ts}]</span> ${escapeHtml(o.message)}</div>`).join("") || "No output yet. Run Analysis from the Run view."}</div>`;
   } else if (state.panelTab === "terminal") {
-    body.innerHTML = `<div class="terminal-body">${state.terminal.map((l) => `<div>${l}</div>`).join("")}</div>
+    body.innerHTML = `<div class="term-bar">${state.terminals.map((t, i) => `
+      <span class="term-tab ${i === state.activeTerminal ? "active" : ""}">
+        <button type="button" data-term-tab="${i}">Terminal ${t.id}</button>
+        ${state.terminals.length > 1 ? `<button type="button" data-term-close="${i}" title="Close terminal instance">×</button>` : ""}
+      </span>`).join("")}
+      <button type="button" class="term-new" data-term-new="1" title="New Terminal">+</button></div>
+      <div class="terminal-body">${termLines().map((l) => `<div>${l}</div>`).join("")}</div>
       <div class="terminal-input-row"><span class="prompt">bekalu@intellicode:~/intellicode-hub$</span>
       <input id="terminal-input" type="text" autocomplete="off" aria-label="Terminal input" placeholder="type 'help'" /></div>`;
     const input = $("terminal-input");
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { runTerminal(input.value); }
     });
+    body.querySelectorAll("[data-term-tab]").forEach((el) =>
+      el.addEventListener("click", () => switchTerminal(Number(el.dataset.termTab))));
+    body.querySelectorAll("[data-term-close]").forEach((el) =>
+      el.addEventListener("click", () => closeTerminal(Number(el.dataset.termClose))));
+    const termNew = body.querySelector("[data-term-new]");
+    if (termNew) termNew.addEventListener("click", () => newTerminal());
   } else {
-    body.innerHTML = `<div class="output-log">${state.output.filter((o) => o.message.includes("[debug]"))
-      .map((o) => `<div><span class="ts">[${o.ts}]</span> ${escapeHtml(o.message)}</div>`).join("")
-      || "Debug Console is idle. Use Run and Debug → Debug Current File."}</div>`;
+    body.innerHTML = `<div class="output-log debug-log">${state.debugLog.length ? state.debugLog.map((o) =>
+      `<div class="dl-${o.kind}"><span class="ts">[${o.ts}]</span> ${escapeHtml(o.text)}</div>`).join("")
+      : "Debug Console is idle. Run or debug a file from the Run and Debug view, or evaluate an expression below."}</div>
+      <div class="debug-input-row"><span class="debug-prompt">&gt;</span>
+      <input id="debug-input" type="text" autocomplete="off" aria-label="Debug Console expression" placeholder="Evaluate an expression against the active file…" /></div>`;
+    const dInput = $("debug-input");
+    if (dInput) dInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") debugEval(dInput.value);
+    });
   }
   body.querySelectorAll("[data-problem]").forEach((el) =>
     el.addEventListener("click", () => {
@@ -1495,11 +2275,35 @@ function problemsHtml() {
   }, 0);
   return html;
 }
+/* ───────────────────────── terminal instances ───────────────────────── */
+function activeTerm() { return state.terminals[state.activeTerminal] || state.terminals[0]; }
+function termLines() { return activeTerm().lines; }
+function newTerminal() {
+  state.terminals.push({ id: ++state.termSeq, lines: [] });
+  state.activeTerminal = state.terminals.length - 1;
+  if (state.panelTab === "terminal") renderPanel();
+  const input = $("terminal-input");
+  if (input) input.focus();
+  return activeTerm();
+}
+function switchTerminal(idx) {
+  if (idx < 0 || idx >= state.terminals.length) return;
+  state.activeTerminal = idx;
+  renderPanel();
+  const input = $("terminal-input");
+  if (input) input.focus();
+}
+function closeTerminal(idx) {
+  if (state.terminals.length <= 1) return; // never close the last instance
+  state.terminals.splice(idx, 1);
+  state.activeTerminal = Math.max(0, Math.min(state.activeTerminal, state.terminals.length - 1));
+  renderPanel();
+}
 function runTerminal(raw) {
   const cmd = raw.trim();
-  state.terminal.push(`<span class="prompt">bekalu@intellicode:~/intellicode-hub$</span> ${escapeHtml(cmd)}`);
+  termLines().push(`<span class="prompt">bekalu@intellicode:~/intellicode-hub$</span> ${escapeHtml(cmd)}`);
   const [name, ...args] = cmd.split(/\s+/);
-  const out = (s) => state.terminal.push(escapeHtml(s));
+  const out = (s) => termLines().push(escapeHtml(s));
   const file = fileByPath(state.activePath);
   switch ((name || "").toLowerCase()) {
     case "": break;
@@ -1531,7 +2335,7 @@ function runTerminal(raw) {
     case "whoami": out(state.user ? `${state.user.name} <${state.user.email}>` : "Not signed in. Run 'signin'."); break;
     case "signin": openSpecial(state.user ? "profile" : "auth-signin"); out(state.user ? "Already signed in — opened Profile." : "Opened Sign in."); break;
     case "settings": openSpecial("settings"); out("Opened Settings."); break;
-    case "clear": state.terminal = []; break;
+    case "clear": activeTerm().lines = []; break;
     case "echo": out(args.join(" ")); break;
     case "npm": out("npm is simulated here — try 'analyze' or Run and Debug → Run Test Suite."); break;
     default: out(`command not found: ${name} — type 'help'`);
@@ -1676,7 +2480,37 @@ function authField(id, label, type, placeholder, autocomplete) {
     <div class="field-error" id="${id}-error"></div>
   </div>`;
 }
+function welcomeHtml() {
+  const recent = state.recent.filter((p) => fileByPath(p));
+  return `<div class="settings-page welcome-page">
+    <div class="auth-mark">${VSCODE_MARK}</div>
+    <h2>Welcome</h2>
+    <p class="sub">Intellicode Hub — code intelligence, in the editor. Everything below works.</p>
+    <div class="settings-group">
+      <h3>Start</h3>
+      <button type="button" class="welcome-link" data-welcome="new"><span>New File…</span><span class="welcome-hint">Create an untitled file in src/</span></button>
+      <button type="button" class="welcome-link" data-welcome="problem"><span>Open a Problem…</span><span class="welcome-hint">Browse the problem library</span></button>
+      <button type="button" class="welcome-link" data-welcome="palette"><span>Open Command Palette…</span><span class="welcome-hint">Ctrl+K</span></button>
+      <button type="button" class="welcome-link" data-welcome="testing"><span>Open the Testing View</span><span class="welcome-hint">Ctrl+Shift+T</span></button>
+    </div>
+    <div class="settings-group">
+      <h3>Pages</h3>
+      <button type="button" class="welcome-link" data-welcome="docs"><span>Read the Docs</span><span class="welcome-hint">#/docs</span></button>
+      <button type="button" class="welcome-link" data-welcome="settings"><span>Open Settings</span><span class="welcome-hint">Theme, font, minimap, wrap…</span></button>
+      <button type="button" class="welcome-link" data-welcome="problems-page"><span>Problem Library</span><span class="welcome-hint">#/problems</span></button>
+    </div>
+    <div class="settings-group">
+      <h3>Recent</h3>
+      ${recent.length ? recent.map((p) => `
+        <button type="button" class="welcome-link" data-welcome-open="${p}">${fileIcon(fileByPath(p))}<span>${escapeHtml(p)}</span></button>`).join("")
+        : `<p class="group-sub">No files opened yet this session.</p>`}
+    </div>
+    <p class="group-sub">Tip: click a line number in the gutter to set a breakpoint, and press
+      <b>Ctrl+D</b> to grow a multi-cursor selection.</p>
+  </div>`;
+}
 function specialHtml(kind) {
+  if (kind === "welcome") return welcomeHtml();
   if (kind === "settings") return settingsHtml();
   if (kind === "profile") return profileHtml();
   if (kind === "auth-signup") {
@@ -1838,6 +2672,18 @@ function fieldError(id, message) {
 }
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 function wireSpecial(root) {
+  root.querySelectorAll("[data-welcome]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const action = el.dataset.welcome;
+      if (action === "new") sidebarAction("new-file");
+      else if (action === "problem" || action === "problems-page") navigate("#/problems");
+      else if (action === "docs") navigate("#/docs");
+      else if (action === "settings") openSpecial("settings");
+      else if (action === "palette") openPalette();
+      else if (action === "testing") { closeSpecial(); showView("testing"); }
+    }));
+  root.querySelectorAll("[data-welcome-open]").forEach((el) =>
+    el.addEventListener("click", () => openFile(el.dataset.welcomeOpen)));
   root.querySelectorAll("[data-auth-nav]").forEach((el) =>
     el.addEventListener("click", () => openSpecial(el.dataset.authNav)));
   root.querySelectorAll("[data-eye]").forEach((el) =>
@@ -2072,9 +2918,9 @@ function titleMenus(name, anchor) {
       { label: "Settings", key: "Ctrl+,", run: () => openSpecial("settings") },
     ],
     go: [
-      { label: "Go to File…", key: "Ctrl+K", run: () => openPalette("files") },
-      { label: "Go to Symbol in File…", run: () => openPalette("symbols") },
-      { label: "Go to Line/Column…", run: () => openPalette("goto-line") },
+      { label: "Go to File…", key: "Ctrl+P", run: () => openPalette("files") },
+      { label: "Go to Symbol…", key: "Ctrl+Shift+O", run: () => openPalette("symbols") },
+      { label: "Go to Line/Column…", key: "Ctrl+G", run: () => openPalette("goto-line") },
       "-",
       ...FILES.slice(0, 5).map((x) => ({ label: x.path, run: () => openFile(x.path) })),
     ],
@@ -2084,13 +2930,13 @@ function titleMenus(name, anchor) {
       { label: "Debug Current File", run: () => { setView("run"); if (!state.sidebarOpen) setView("run"); } },
     ],
     terminal: [
-      { label: "New Terminal", key: "Ctrl+`", run: () => { setPanel("terminal", true); setTimeout(() => $("terminal-input")?.focus(), 30); } },
-      { label: "Clear Terminal", run: () => { state.terminal = []; renderPanel(); } },
+      { label: "New Terminal", key: "Ctrl+`", run: () => { setPanel("terminal", true); newTerminal(); } },
+      { label: "Clear Terminal", run: () => { activeTerm().lines = []; renderPanel(); } },
       { label: "Run 'help'", run: () => { setPanel("terminal", true); runTerminal("help"); } },
     ],
     help: [
-      { label: "Welcome", run: () => { document.querySelector(".hero").scrollIntoView({ behavior: "smooth" }); } },
-      { label: "Keyboard Shortcuts", run: () => notify("Shortcuts", "Ctrl+K palette · Ctrl+B sidebar · Ctrl+J panel · Ctrl+` terminal · Ctrl+S save · Ctrl+F find · Ctrl+, settings", "info") },
+      { label: "Welcome", run: () => openSpecial("welcome") },
+      { label: "Keyboard Shortcuts", run: () => notify("Shortcuts", "Ctrl+K palette · Ctrl+Shift+P commands · Ctrl+P quick open · Ctrl+Shift+O symbols · Ctrl+G line · Ctrl+H replace · Ctrl+D multi-cursor · F5 run · Ctrl+B sidebar · Ctrl+J panel · Ctrl+` terminal · Ctrl+S save · Ctrl+F find · Ctrl+, settings", "info") },
       { label: "Connect Backend…", run: openBackendDialog },
       { label: "View Source on GitHub", run: () => window.open("https://github.com/amlakbekaluachule/intellicode__hub", "_blank") },
       "-",
@@ -2142,35 +2988,57 @@ function formatDocument() {
   analyseAll(); renderAll();
   notify("Formatted", f.name, "success");
 }
-function openFind() {
+function openFind(withReplace = false) {
   if (state.specialTab) closeSpecial();
+  // Find operates on real offsets — unfold so matches map to the source.
+  const f = fileByPath(state.activePath);
+  if (f && displayInfo(f)) unfoldAllFolds(f.path);
+  if (withReplace) state.replaceOpen = true;
   $("findbar").hidden = false;
+  const row = $("replace-row");
+  if (row) row.hidden = !state.replaceOpen;
+  const expand = $("find-expand");
+  if (expand) expand.textContent = state.replaceOpen ? "▾" : "›";
   $("find-input").focus();
   $("find-input").select();
   updateFind();
 }
-function findMatches() {
+function findRegex() {
   const q = $("find-input").value;
-  if (!q) return [];
-  const text = $("editor").value.toLowerCase();
-  const needle = q.toLowerCase();
+  if (!q) return null;
+  let src = state.findOpts.regex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (state.findOpts.wholeWord) src = `\\b(?:${src})\\b`;
+  try { return new RegExp(src, state.findOpts.matchCase ? "g" : "gi"); }
+  catch { return null; } // invalid regex → no matches, never a crash
+}
+function findMatches() {
+  const re = findRegex();
+  if (!re) return [];
+  const text = $("editor").value;
   const hits = [];
-  let i = text.indexOf(needle);
-  while (i >= 0) { hits.push(i); i = text.indexOf(needle, i + needle.length); }
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    hits.push({ index: m.index, length: Math.max(1, m[0].length) });
+    if (m[0].length === 0) re.lastIndex += 1;
+    if (hits.length >= 2000) break;
+  }
   return hits;
+}
+function selectFindHit(hit) {
+  const ed = $("editor");
+  ed.focus();
+  try { ed.setSelectionRange(hit.index, hit.index + hit.length); } catch { /* jsdom */ }
+  const line = ed.value.slice(0, hit.index).split("\n").length - 1;
+  ed.scrollTop = Math.max(0, line * state.prefs.fontSize * 1.55 - 140);
+  syncScroll(); renderStatus();
 }
 function updateFind(jump = false) {
   const hits = findMatches();
   $("find-count").textContent = $("find-input").value
-    ? (hits.length ? `${state.findIndex + 1} of ${hits.length}` : "No results") : "";
+    ? (hits.length ? `${Math.max(0, state.findIndex) + 1} of ${hits.length}` : "No results") : "";
   if (jump && hits.length) {
-    const pos = hits[Math.max(0, state.findIndex) % hits.length];
-    const ed = $("editor");
-    ed.focus();
-    try { ed.setSelectionRange(pos, pos + $("find-input").value.length); } catch { /* jsdom */ }
-    const line = ed.value.slice(0, pos).split("\n").length - 1;
-    ed.scrollTop = Math.max(0, line * state.prefs.fontSize * 1.55 - 140);
-    syncScroll(); renderStatus();
+    const hit = hits[((state.findIndex % hits.length) + hits.length) % hits.length];
+    selectFindHit(hit);
   }
 }
 function findStep(dir) {
@@ -2178,6 +3046,54 @@ function findStep(dir) {
   if (!hits.length) { updateFind(); return; }
   state.findIndex = (state.findIndex + dir + hits.length) % hits.length;
   updateFind(true);
+}
+function expandReplacement(rep, m) {
+  return rep.replace(/\$(\$|&|\d{1,2})/g, (whole, g) => {
+    if (g === "$") return "$";
+    if (g === "&") return m[0];
+    const n = Number(g);
+    return n >= 1 && n < m.length ? (m[n] ?? "") : whole;
+  });
+}
+function doReplace() {
+  const ed = $("editor");
+  const hits = findMatches();
+  if (!hits.length) { updateFind(); return; }
+  const cur = ed.selectionStart || 0;
+  const hit = hits.find((h) => h.index >= cur) || hits[0];
+  let ins = $("replace-input").value;
+  if (state.findOpts.regex) {
+    const re = findRegex();
+    if (re) {
+      re.lastIndex = hit.index;
+      const m = re.exec(ed.value);
+      if (m && m.index === hit.index) ins = expandReplacement(ins, m);
+    }
+  }
+  ed.value = ed.value.slice(0, hit.index) + ins + ed.value.slice(hit.index + hit.length);
+  ed.dispatchEvent(new Event("input"));
+  const after = findMatches();
+  const nxt = after.find((h) => h.index >= hit.index + ins.length) || after[0];
+  state.findIndex = nxt ? after.indexOf(nxt) : -1;
+  updateFind();
+  if (nxt) selectFindHit(nxt);
+  ed.focus();
+}
+function doReplaceAll() {
+  const ed = $("editor");
+  const re = findRegex();
+  if (!re) { updateFind(); return; }
+  const hits = findMatches();
+  if (!hits.length) { notify("Replace All", "No matches to replace.", "info"); return; }
+  let rep = $("replace-input").value;
+  if (!state.findOpts.regex) rep = rep.replace(/\$/g, "$$$$"); // literal $ outside regex mode
+  ed.value = ed.value.replace(re, rep);
+  ed.dispatchEvent(new Event("input"));
+  logOutput(`[find] Replaced ${hits.length} occurrence(s) in ${state.activePath}.`);
+  notify("Replace All", `${hits.length} occurrence(s) replaced in ${fileByPath(state.activePath).name}.`, "success");
+  state.findIndex = -1;
+  updateFind();
+  ed.focus();
 }
 
 /* ───────────────────────── command palette ───────────────────────── */
@@ -2204,16 +3120,26 @@ function paletteCommands(mode) {
     ...(state.user ? [{ label: "Account: Sign Out", cat: "Account", run: signOut }]
       : [{ label: "Account: Create Account", cat: "Account", run: () => openSpecial("auth-signup") }]),
     { label: "Intellicode: Connect Backend…", cat: "Intellicode", run: openBackendDialog },
+    { label: "Run: Start (selected configuration)", cat: "Run", key: "F5", run: () => startRun(state.debugConfig) },
+    { label: "Testing: Run All Tests", cat: "Testing", run: runAllTests },
+    { label: "Help: Welcome", cat: "Help", run: () => openSpecial("welcome") },
   ];
   const files = FILES.map((f) => ({
     label: f.name, cat: f.path, run: () => openFile(f.path),
   }));
-  const symbols = analysis.functions.map((fn) => ({
-    label: fn.name, cat: `${fileByPath(state.activePath).name}:${fn.line + 1} · complexity ${fn.complexity}`,
-    run: () => jumpToLine(fn.line),
-  }));
+  // Go-to-symbol spans ALL open files, from each file's own analysis.
+  const symbols = state.openTabs.flatMap((path) => {
+    const a = allAnalysis[path];
+    const f = fileByPath(path);
+    if (!a || !f) return [];
+    return a.functions.map((fn) => ({
+      label: fn.name, cat: `${f.name}:${fn.line + 1} · ${fn.kind || "function"} · complexity ${fn.complexity}`,
+      run: () => { openFile(path); jumpToLine(fn.line); },
+    }));
+  });
   if (mode === "files") return files;
-  if (mode === "symbols") return symbols.length ? symbols : [{ label: "No symbols in active file", cat: "", run: () => {} }];
+  if (mode === "commands") return cmds;
+  if (mode === "symbols") return symbols.length ? symbols : [{ label: "No symbols in any open file", cat: "", run: () => {} }];
   return [...files, ...cmds];
 }
 let paletteItems = [];
@@ -2231,11 +3157,18 @@ function fuzzyScore(query, text) {
   }
   return score;
 }
+const PALETTE_PLACEHOLDERS = {
+  all: "Type a command or file name…",
+  commands: "> Type a command…",
+  files: "Type a file name…",
+  symbols: "Type a symbol name (all open files)…",
+  "goto-line": "Type a line number, then Enter…",
+};
 function openPalette(mode = "all") {
   $("palette-backdrop").hidden = false;
   const input = $("palette-input");
-  input.value = mode === "goto-line" ? ":" : "";
-  input.placeholder = mode === "goto-line" ? "Type a line number…" : "Type a command or file name…";
+  input.value = "";
+  input.placeholder = PALETTE_PLACEHOLDERS[mode] || PALETTE_PLACEHOLDERS.all;
   input.dataset.mode = mode;
   paletteIndex = 0;
   renderPalette();
@@ -2247,10 +3180,10 @@ function renderPalette() {
   const mode = input.dataset.mode || "all";
   const q = input.value.trim();
   if (mode === "goto-line" || q.startsWith(":")) {
-    const line = parseInt(q.replace(":", ""), 10);
+    const line = parseInt(mode === "goto-line" ? q : q.replace(":", ""), 10);
     paletteItems = Number.isFinite(line) && line > 0
       ? [{ label: `Go to line ${line}`, cat: fileByPath(state.activePath).name, run: () => jumpToLine(line - 1) }]
-      : [{ label: "Type a line number, e.g. :42", cat: "", run: () => {} }];
+      : [{ label: "Type a line number, e.g. 42", cat: "", run: () => {} }];
   } else {
     paletteItems = paletteCommands(mode)
       .map((c) => ({ ...c, score: Math.max(fuzzyScore(q, c.label), fuzzyScore(q, c.cat || "")) }))
@@ -2274,6 +3207,7 @@ function runPalette(i) {
 }
 function toggleSplit() {
   state.splitOpen = !state.splitOpen;
+  if (state.splitOpen && !state.splitPath) state.splitPath = state.activePath;
   renderEditor();
 }
 
@@ -2315,6 +3249,201 @@ async function connectBackend() {
   renderStatus();
 }
 
+/* ───────────────────────── hash router + site pages ───────────────────────── */
+function navigate(hash) {
+  if (location.hash === hash) applyRoute();
+  else location.hash = hash;
+}
+function parseRoute() {
+  const raw = (location.hash || "").replace(/^#\/?/, "");
+  const parts = raw.split("/").filter(Boolean);
+  if (!parts.length) return { name: "home" };
+  if (parts[0] === "ide" && parts.length === 1) return { name: "ide" };
+  if (parts[0] === "problems" && parts.length === 1) return { name: "problems" };
+  if (parts[0] === "problems" && parts.length === 2) return { name: "problem", id: decodeURIComponent(parts[1]) };
+  if (parts[0] === "docs" && parts.length === 1) return { name: "docs" };
+  if (parts[0] === "settings" && parts.length === 1) return { name: "settings" };
+  return { name: "home" }; // unknown hashes fall back to Home
+}
+function applyRoute() {
+  const r = parseRoute();
+  state.route = r.name;
+  state.problemId = r.id || null;
+  document.querySelectorAll("[data-page]").forEach((el) => { el.hidden = el.dataset.page !== r.name; });
+  document.querySelectorAll("[data-nav]").forEach((a) =>
+    a.classList.toggle("active", a.dataset.nav === r.name || (r.name === "problem" && a.dataset.nav === "problems")));
+  if (r.name === "docs") extendDocsShortcuts();
+  if (r.name === "problems") renderProblemsPage();
+  else if (r.name === "problem") renderProblemPage(r.id);
+  else if (r.name === "settings") renderSettingsPage();
+  else if (r.name === "ide") {
+    // The workbench stayed mounted while hidden; refresh layout-dependent
+    // rendering (minimap / scroll sync) now that it has real dimensions again.
+    requestAnimationFrame(() => { syncScroll(); drawMinimap(); });
+  }
+  if (r.name !== "ide") window.scrollTo(0, 0);
+}
+/* The Docs shortcut table lives in index.html; the workbench appends the
+   rows for shortcuts added after that table was written (idempotent). */
+function extendDocsShortcuts() {
+  const tbody = document.querySelector(".docs-table tbody");
+  if (!tbody || tbody.dataset.extended) return;
+  tbody.dataset.extended = "1";
+  const k = (s) => s.split("+").map((p) => `<kbd>${p}</kbd>`).join("+");
+  tbody.insertAdjacentHTML("beforeend", [
+    ["Ctrl+Shift+P", "Command palette — commands only"],
+    ["Ctrl+Shift+O", "Go to symbol in any open file"],
+    ["Ctrl+G", "Go to line"],
+    ["Ctrl+H", "Find and replace in the active file"],
+    ["Ctrl+Shift+T", "Testing view"],
+    ["Ctrl+Shift+D", "Run and Debug view"],
+    ["F5", "Start the selected run configuration"],
+    ["Ctrl+D", "Add the next occurrence to a multi-cursor selection"],
+  ].map(([sc, action]) => `<tr><td>${k(sc)}</td><td>${action}</td></tr>`).join(""));
+}
+function renderSettingsPage() {
+  const host = $("settings-host");
+  if (!host) return;
+  host.innerHTML = settingsHtml();
+  wireSpecial(host);
+}
+
+/* ── Problems library ── */
+function problemTopics() {
+  const topics = new Set();
+  for (const p of window.ICHProblems?.list || []) for (const t of p.topics) topics.add(t);
+  return [...topics].sort();
+}
+function filteredProblems() {
+  const q = state.problemsQuery.trim().toLowerCase();
+  return (window.ICHProblems?.list || []).filter((p) => {
+    if (state.problemsDifficulty !== "All" && p.difficulty !== state.problemsDifficulty) return false;
+    if (state.problemsTopic !== "All" && !p.topics.includes(state.problemsTopic)) return false;
+    if (q && !`${p.title} ${p.topics.join(" ")}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+function problemCardHtml(p) {
+  const hiddenCount = p.cases.filter((c) => c.hidden).length;
+  return `<article class="problem-card">
+    <div class="problem-card-top">
+      <a class="problem-card-title" href="#/problems/${p.id}">${escapeHtml(p.title)}</a>
+      <span class="diff-badge diff-${p.difficulty.toLowerCase()}">${escapeHtml(p.difficulty)}</span>
+    </div>
+    <p class="problem-card-statement">${escapeHtml(p.statement.split("\n")[0])}</p>
+    <div class="topic-chips">${p.topics.map((t) => `<span class="topic-chip">${escapeHtml(t)}</span>`).join("")}</div>
+    <p class="problem-card-meta">${p.cases.length} test case${p.cases.length === 1 ? "" : "s"}${hiddenCount ? ` · ${hiddenCount} hidden` : ""}
+      · <a href="#/problems/${p.id}">View problem&nbsp;›</a></p>
+  </article>`;
+}
+function renderProblemsPage() {
+  const el = $("page-problems");
+  if (!el) return;
+  const total = window.ICHProblems?.list.length || 0;
+  el.innerHTML = `
+    <p class="page-eyebrow">Problems</p>
+    <h1 class="page-title">Problem library</h1>
+    <p class="page-lede">${total} problems, judged for real in your browser — open one in the IDE,
+      write your solution, and run its tests from the Run and Debug view.</p>
+    <div class="problems-controls">
+      <input class="problems-search" id="problems-search" type="search" placeholder="Search problems or topics…"
+        value="${escapeHtml(state.problemsQuery)}" aria-label="Search problems" />
+      <div class="problems-diffs" role="group" aria-label="Filter by difficulty">
+        ${["All", "Easy", "Medium", "Hard"].map((d) => `
+          <button type="button" class="diff-filter ${state.problemsDifficulty === d ? "active" : ""}" data-diff="${d}">${d}</button>`).join("")}
+      </div>
+      <select class="problems-topic" id="problems-topic" aria-label="Filter by topic">
+        <option value="All" ${state.problemsTopic === "All" ? "selected" : ""}>All topics</option>
+        ${problemTopics().map((t) => `<option value="${escapeHtml(t)}" ${state.problemsTopic === t ? "selected" : ""}>${escapeHtml(t)}</option>`).join("")}
+      </select>
+    </div>
+    <div class="problems-list" id="problems-list"></div>`;
+  const search = $("problems-search");
+  search.addEventListener("input", () => { state.problemsQuery = search.value; updateProblemsList(); });
+  el.querySelectorAll("[data-diff]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.problemsDifficulty = btn.dataset.diff;
+      el.querySelectorAll("[data-diff]").forEach((b) => b.classList.toggle("active", b === btn));
+      updateProblemsList();
+    }));
+  $("problems-topic").addEventListener("change", (e) => { state.problemsTopic = e.target.value; updateProblemsList(); });
+  updateProblemsList();
+}
+function updateProblemsList() {
+  const list = $("problems-list");
+  if (!list) return;
+  const items = filteredProblems();
+  list.innerHTML = items.length
+    ? items.map(problemCardHtml).join("")
+    : `<p class="problems-empty">No problems match those filters. <button type="button" class="link-btn" id="problems-reset">Clear filters</button></p>`;
+  const reset = $("problems-reset");
+  if (reset) reset.addEventListener("click", () => {
+    state.problemsQuery = ""; state.problemsDifficulty = "All"; state.problemsTopic = "All";
+    renderProblemsPage();
+  });
+}
+
+/* ── Problem detail ── */
+function statementHtml(statement) {
+  return statement.split(/\n\n+/).map((para) =>
+    `<p>${escapeHtml(para).replace(/`([^`]+)`/g, "<code>$1</code>")}</p>`).join("");
+}
+function renderProblemPage(id) {
+  const el = $("page-problem");
+  if (!el) return;
+  const problem = window.ICHProblems?.byId(id);
+  if (!problem) {
+    el.innerHTML = `
+      <p class="page-eyebrow">Problems</p>
+      <h1 class="page-title">Problem not found</h1>
+      <p class="page-lede">There is no problem with the id “${escapeHtml(id || "")}”.
+        <a href="#/problems">Back to the problem library&nbsp;›</a></p>`;
+    return;
+  }
+  const hiddenCount = problem.cases.filter((c) => c.hidden).length;
+  const caseRows = problem.cases.map((c) => c.hidden
+    ? `<li class="case-row hidden-case"><span class="case-name">${escapeHtml(c.name)}</span>
+         <span class="case-hidden-note">Hidden case — pass/fail only</span></li>`
+    : `<li class="case-row"><span class="case-name">${escapeHtml(c.name)}</span>
+         <code class="case-call">${escapeHtml(c.call)}</code></li>`).join("");
+  el.innerHTML = `
+    <p class="page-eyebrow"><a href="#/problems">‹ All problems</a></p>
+    <div class="problem-head">
+      <h1 class="page-title">${escapeHtml(problem.title)}</h1>
+      <span class="diff-badge diff-${problem.difficulty.toLowerCase()}">${escapeHtml(problem.difficulty)}</span>
+    </div>
+    <div class="topic-chips problem-topics">${problem.topics.map((t) => `<span class="topic-chip">${escapeHtml(t)}</span>`).join("")}</div>
+    <div class="problem-statement">${statementHtml(problem.statement)}</div>
+    <h2 class="docs-h">Test cases</h2>
+    <p>${problem.cases.length} case${problem.cases.length === 1 ? "" : "s"}${hiddenCount ? `, ${hiddenCount} of them hidden` : ""}.
+      Visible cases show the exact call that will be judged; hidden cases report pass/fail only.</p>
+    <ul class="case-list">${caseRows}</ul>
+    <h2 class="docs-h">Starter code</h2>
+    <pre class="code-preview"><code>${escapeHtml(problem.starterCode)}</code></pre>
+    <p class="problem-actions">
+      <button type="button" class="page-cta" id="open-in-ide">Open in IDE</button>
+      <a href="#/problems">Back to the library&nbsp;›</a>
+    </p>`;
+  $("open-in-ide").addEventListener("click", () => openProblemInIde(problem.id));
+}
+function openProblemInIde(id) {
+  const problem = window.ICHProblems?.byId(id);
+  if (!problem) return;
+  const path = `problems/${id}.js`;
+  if (!fileByPath(path)) {
+    FILES.push({
+      path, name: `${id}.js`, language: "javascript",
+      code: problem.starterCode, dirty: false, savedCode: problem.starterCode,
+      problemId: id,
+    });
+    analyseAll();
+  }
+  navigate("#/ide");
+  openFile(path);
+  if (!(state.view === "run" && state.sidebarOpen)) setView("run");
+  notify("Problem opened", `${problem.title} — ${path}. Judge it with Run Problem Tests in the Run and Debug view.`, "success");
+}
+
 /* ───────────────────────── render all + wiring ───────────────────────── */
 function renderAll() {
   renderActivity();
@@ -2331,13 +3460,15 @@ function renderAll() {
 }
 function refreshAnalysis() {
   const f = fileByPath(state.activePath);
-  f.code = $("editor").value;
+  // While folds are displayed the textarea holds display text, not source —
+  // never write it back into the file (keeps the stored code byte-exact).
+  if (!displayInfo(f)) f.code = $("editor").value;
   f.dirty = f.code !== f.savedCode;
   analyseAll();
-  $("highlight-code").innerHTML = highlight(f.code, f.language);
+  paintHighlight();
   renderGutter(); renderTabs(); renderPanel(); renderStatus(); renderActivity();
   if (state.view === "metrics" || state.view === "explorer" || state.view === "scm") renderSidebar();
-  if (state.splitOpen) $("split-code").innerHTML = highlight(f.code, f.language);
+  renderSplit();
   drawMinimap();
 }
 function dragSash(el, onDrag) {
@@ -2362,6 +3493,7 @@ function init() {
   loadSession();
   hydrateIcons();
   analyseAll();
+  state.recent = [...state.openTabs];
   applyPrefs();
   state.panelOpen = state.prefs.panelOpen !== false;
   toggleChat(!!state.prefs.chatOpen);
@@ -2373,18 +3505,41 @@ function init() {
   const ed = $("editor");
   ed.addEventListener("input", () => {
     const f = fileByPath(state.activePath);
+    // Folded display text must never be written back as source.
+    if (displayInfo(f)) return;
     f.code = ed.value;
     f.dirty = f.code !== f.savedCode;
-    $("highlight-code").innerHTML = highlight(f.code, f.language);
+    paintHighlight();
     syncScroll();
     clearTimeout(debounce);
     debounce = setTimeout(refreshAnalysis, 160);
   });
   ed.addEventListener("scroll", syncScroll);
   const cursorUpdate = () => { renderStatus(); renderBreadcrumbs(); renderGutter(); };
-  ed.addEventListener("click", cursorUpdate);
+  ed.addEventListener("click", () => { collapseMulti(); cursorUpdate(); });
   ed.addEventListener("keyup", cursorUpdate);
+  ed.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, editorContextItems());
+  });
+  ed.addEventListener("paste", (e) => {
+    if (!displayInfo(fileByPath(state.activePath))) return;
+    e.preventDefault();
+    const text = (e.clipboardData || window.clipboardData)?.getData("text") || "";
+    unfoldForEdit();
+    if (text) {
+      try { ed.setRangeText(text, ed.selectionStart, ed.selectionEnd, "end"); } catch { ed.value += text; }
+      ed.dispatchEvent(new Event("input"));
+    }
+  });
   ed.addEventListener("keydown", (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); addNextOccurrence(); return; }
+    if (e.key === "Escape" && state.multi.length) { collapseMulti(); return; }
+    if (multiEditKey(e)) return;
+    // Any real edit in a folded file auto-unfolds first (byte-exact source).
+    const mutating = !mod && !e.altKey && (e.key.length === 1 || ["Backspace", "Delete", "Enter", "Tab"].includes(e.key));
+    if (mutating && displayInfo(fileByPath(state.activePath))) unfoldForEdit();
     if (e.key === "Tab") {
       e.preventDefault();
       const spaces = " ".repeat(state.prefs.tabSize);
@@ -2392,6 +3547,33 @@ function init() {
       ed.dispatchEvent(new Event("input"));
     }
   });
+
+  // Split editor — a real second editor bound to state.splitPath.
+  const sed = $("split-editor");
+  if (sed) {
+    sed.addEventListener("input", () => {
+      const sf = fileByPath(state.splitPath || state.activePath);
+      if (!sf) return;
+      sf.code = sed.value;
+      sf.dirty = sf.code !== sf.savedCode;
+      const sc = $("split-code");
+      if (sc) sc.innerHTML = highlight(sf.code, sf.language);
+      clearTimeout(debounce);
+      debounce = setTimeout(() => { analyseAll(); renderAll(); }, 160);
+    });
+    sed.addEventListener("scroll", () => {
+      const pre = sed.closest(".code-wrap")?.querySelector(".highlight");
+      if (pre) { pre.scrollTop = sed.scrollTop; pre.scrollLeft = sed.scrollLeft; }
+    });
+    sed.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const spaces = " ".repeat(state.prefs.tabSize);
+        try { sed.setRangeText(spaces, sed.selectionStart, sed.selectionEnd, "end"); } catch { sed.value += spaces; }
+        sed.dispatchEvent(new Event("input"));
+      }
+    });
+  }
 
   // Title bar
   document.querySelectorAll("[data-menu]").forEach((btn) =>
@@ -2468,8 +3650,9 @@ function init() {
     renderPanel();
   });
   $("panel-clear").addEventListener("click", () => {
-    if (state.panelTab === "terminal") state.terminal = [];
-    else if (state.panelTab === "output" || state.panelTab === "debug") state.output = [];
+    if (state.panelTab === "terminal") activeTerm().lines = [];
+    else if (state.panelTab === "debug") state.debugLog = [];
+    else if (state.panelTab === "output") state.output = [];
     else notify("Problems", "Fix the code to clear problems — or disable the Intellicode extension.", "info");
     renderPanel();
   });
@@ -2498,6 +3681,35 @@ function init() {
   $("find-next").addEventListener("click", () => findStep(1));
   $("find-prev").addEventListener("click", () => findStep(-1));
   $("find-close").addEventListener("click", () => { $("findbar").hidden = true; ed.focus(); });
+  const findToggle = (id, key) => {
+    const btn = $(id);
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+      state.findOpts[key] = !state.findOpts[key];
+      btn.classList.toggle("active", state.findOpts[key]);
+      state.findIndex = 0;
+      updateFind();
+      $("find-input").focus();
+    });
+  };
+  findToggle("find-case", "matchCase");
+  findToggle("find-word", "wholeWord");
+  findToggle("find-regex", "regex");
+  const expandBtn = $("find-expand");
+  if (expandBtn) expandBtn.addEventListener("click", () => {
+    state.replaceOpen = !state.replaceOpen;
+    $("replace-row").hidden = !state.replaceOpen;
+    expandBtn.textContent = state.replaceOpen ? "▾" : "›";
+  });
+  const replaceOne = $("replace-one");
+  if (replaceOne) replaceOne.addEventListener("click", doReplace);
+  const replaceAll = $("replace-all");
+  if (replaceAll) replaceAll.addEventListener("click", doReplaceAll);
+  const replaceInput = $("replace-input");
+  if (replaceInput) replaceInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doReplace();
+    if (e.key === "Escape") { $("findbar").hidden = true; ed.focus(); }
+  });
 
   // Minimap click/drag to scroll
   const minimapJump = (e) => {
@@ -2549,8 +3761,20 @@ function init() {
   // Keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
-    else if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); openPalette("files"); }
+    const key = e.key.toLowerCase();
+    if (mod && e.shiftKey && key === "p") { e.preventDefault(); openPalette("commands"); }
+    else if (mod && e.shiftKey && key === "o") { e.preventDefault(); openPalette("symbols"); }
+    else if (mod && e.shiftKey && key === "t") { e.preventDefault(); state.view === "testing" ? setView("testing") : showView("testing"); }
+    else if (mod && e.shiftKey && key === "e") { e.preventDefault(); state.view === "explorer" ? setView("explorer") : showView("explorer"); }
+    else if (mod && e.shiftKey && key === "f") { e.preventDefault(); state.view === "search" ? setView("search") : showView("search"); }
+    else if (mod && e.shiftKey && key === "g") { e.preventDefault(); state.view === "scm" ? setView("scm") : showView("scm"); }
+    else if (mod && e.shiftKey && key === "d") { e.preventDefault(); state.view === "run" ? setView("run") : showView("run"); }
+    else if (mod && e.shiftKey && key === "x") { e.preventDefault(); state.view === "extensions" ? setView("extensions") : showView("extensions"); }
+    else if (mod && key === "g") { e.preventDefault(); openPalette("goto-line"); }
+    else if (mod && key === "h") { e.preventDefault(); openFind(true); }
+    else if (e.key === "F5") { e.preventDefault(); showView("run"); startRun(state.debugConfig); }
+    else if (mod && key === "k") { e.preventDefault(); openPalette(); }
+    else if (mod && key === "p") { e.preventDefault(); openPalette("files"); }
     else if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); if (!state.specialTab) saveFile(); }
     else if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); setView(state.view); }
     else if (mod && e.key.toLowerCase() === "j") { e.preventDefault(); setPanel(state.panelTab, !state.panelOpen); }
@@ -2560,15 +3784,68 @@ function init() {
     else if (mod && e.key.toLowerCase() === "w") { e.preventDefault(); state.specialTab ? closeSpecial() : closeTab(state.activePath); }
     else if (mod && e.key === "\\") { e.preventDefault(); toggleSplit(); }
     else if (e.shiftKey && e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); formatDocument(); }
-    else if (e.key === "Escape") { closeMenu(); closePalette(); $("findbar").hidden = true; }
+    else if (e.key === "Escape") { closeMenu(); closePalette(); closeContextMenu(); $("findbar").hidden = true; }
   });
   window.addEventListener("resize", drawMinimap);
+  window.addEventListener("hashchange", applyRoute);
+  applyRoute();
 }
+
+/* ── DOM upgrades (parse time; the script tags sit at the end of <body>) ──
+   The split pane becomes a real editor (textarea + highlight overlay, the
+   same construction as the main editor) and the find bar gains a replace
+   row with Match Case / Whole Word / Regex toggles — all without touching
+   index.html. */
+(function upgradeWorkbenchDom() {
+  const splitPane = document.getElementById("split-pane");
+  if (splitPane && !document.getElementById("split-editor")) {
+    splitPane.innerHTML = `
+      <div class="split-head"><span id="split-title"></span>
+        <button type="button" id="split-close" title="Close split">×</button></div>
+      <div class="editor-scroll split-scroll">
+        <div class="code-wrap">
+          <pre class="highlight split-highlight" aria-hidden="true"><code id="split-code"></code></pre>
+          <textarea id="split-editor" spellcheck="false" autocomplete="off" autocapitalize="off"
+            aria-label="Split editor" wrap="off"></textarea>
+        </div>
+      </div>`;
+  }
+  const findbar = document.getElementById("findbar");
+  if (findbar && !document.getElementById("replace-input")) {
+    findbar.innerHTML = `
+      <button type="button" id="find-expand" title="Toggle Replace (Ctrl+H)">›</button>
+      <div class="find-col">
+        <div class="find-row">
+          <input id="find-input" type="text" placeholder="Find" aria-label="Find in file" />
+          <button type="button" id="find-case" class="find-toggle" title="Match Case">Aa</button>
+          <button type="button" id="find-word" class="find-toggle" title="Match Whole Word">ab</button>
+          <button type="button" id="find-regex" class="find-toggle" title="Use Regular Expression">.*</button>
+          <span id="find-count"></span>
+          <button type="button" id="find-prev" title="Previous match (Shift+Enter)">↑</button>
+          <button type="button" id="find-next" title="Next match (Enter)">↓</button>
+          <button type="button" id="find-close" title="Close (Esc)">×</button>
+        </div>
+        <div class="find-row" id="replace-row" hidden>
+          <input id="replace-input" type="text" placeholder="Replace" aria-label="Replace with" />
+          <button type="button" id="replace-one" class="find-action" title="Replace the current match">Replace</button>
+          <button type="button" id="replace-all" class="find-action" title="Replace all matches">Replace All</button>
+        </div>
+      </div>`;
+  }
+})();
 
 document.addEventListener("DOMContentLoaded", init);
 /* Test hooks (headless verification) */
 window.__ic = {
-  state, FILES, analyse, openFile, closeTab, setView, setPanel, openPalette, runPalette,
+  state, FILES, analyse, openFile, closeTab, setView, showView, setPanel, openPalette, runPalette,
   runTerminal, setTheme, openSpecial, submitAuth, signOut, toggleChat, runAi,
   problemCounts, applyPrefs, jumpToLine,
+  applyRoute, parseRoute, openProblemInIde, runProblemTests, renderProblemsPage, renderProblemPage,
+  /* workbench features */
+  runFile, startRun, runTestingProblem, runAllTests, evaluateWatches, debugEval, addWatch, logDebug,
+  toggleFold, toggleBreakpoint, computeFoldRegions, displayInfo, unfoldAllFolds, foldRegions,
+  findMatches, findRegex, doReplace, doReplaceAll, openFind,
+  newTerminal, switchTerminal, closeTerminal, activeTerm,
+  openToSide, deleteFile, closeOthers, closeAllTabs, closeSavedTabs,
+  showContextMenu, closeContextMenu, addNextOccurrence, paletteCommands, renderSplit,
 };
