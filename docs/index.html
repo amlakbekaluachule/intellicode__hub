@@ -12,31 +12,60 @@
 
 <header class="sitebar">
   <div class="sitebar-inner">
-    <a class="sitebar-brand" href="#top">Intellicode Hub</a>
+    <a class="sitebar-brand" href="#/">Intellicode Hub</a>
     <nav class="sitebar-nav" aria-label="Site">
-      <a href="#workbench">Workbench</a>
-      <a href="#features">Features</a>
-      <a href="#architecture">Architecture</a>
+      <a href="#/" data-nav="home">Home</a>
+      <a href="#/ide" data-nav="ide">Workbench</a>
+      <a href="#/problems" data-nav="problems">Problems</a>
+      <a href="#/docs" data-nav="docs">Docs</a>
+      <a href="#/settings" data-nav="settings">Settings</a>
       <a href="https://github.com/amlakbekaluachule/intellicode__hub">GitHub</a>
     </nav>
-    <a class="sitebar-cta" href="#workbench">Open the demo</a>
+    <a class="sitebar-cta" href="#/ide">Open the demo</a>
   </div>
 </header>
 
 <main id="top">
+  <div class="page" id="page-home" data-page="home">
   <section class="hero">
     <p class="hero-eyebrow">Intellicode Hub</p>
     <h1>Code intelligence.<br />Right where you write it.</h1>
     <p class="hero-sub">Complexity, call graphs, diagnostics and AI assistance — analysed live
       as you type, inside the editor you already know. No install. This page <em>is</em> the product.</p>
     <p class="hero-links">
-      <a href="#workbench">Try the workbench&nbsp;›</a>
+      <a href="#/ide">Try the workbench&nbsp;›</a>
+      <a href="#/problems">Browse problems&nbsp;›</a>
       <a href="https://github.com/amlakbekaluachule/intellicode__hub">View source&nbsp;›</a>
     </p>
     <div class="hero-stats" id="hero-stats" aria-live="polite"></div>
   </section>
 
-  <section class="stage" id="workbench">
+  <section class="features" id="features">
+    <h2>Everything an editor should know<br />about your code.</h2>
+    <div class="feature-grid">
+      <article><h3>Live diagnostics</h3><p>Complexity, nesting, smells and security issues surface in Problems as you type — click any one to jump to the line.</p></article>
+      <article><h3>Call graph</h3><p>Functions and imports mapped as a graph, sized by complexity, coloured by risk. Click a node to open its definition.</p></article>
+      <article><h3>Health metrics</h3><p>Maintainability, simplicity and risk scores with what-if refactor simulation — see the payoff before you touch the code.</p></article>
+      <article><h3>Chat, in context</h3><p>Explain, refactor, complete and generate tests for the file — or just the selection — from the chat sidebar.</p></article>
+      <article><h3>Real backend, optional</h3><p>Point the workbench at a deployed Intellicode Hub API and AI actions call it live, with graceful local fallback.</p></article>
+      <article><h3>Scales horizontally</h3><p>Stateless JWT auth, pooled Postgres, tiered rate limits and a Render blueprint. The demo mirrors the production fallback logic.</p></article>
+    </div>
+  </section>
+
+  <section class="architecture" id="architecture">
+    <h2>Built like a product.<br />Documented like one, too.</h2>
+    <p>React + Vite frontend, Express API, PostgreSQL with an in-memory fallback for zero-setup
+      local runs, Google OAuth, and an AI provider abstraction. Read the
+      <a href="https://github.com/amlakbekaluachule/intellicode__hub/blob/main/docs/SCALING.md">scaling notes</a>
+      or the <a href="https://github.com/amlakbekaluachule/intellicode__hub">source on GitHub</a>.</p>
+    <p class="arch-links">
+      <a href="#/ide">Open the workbench&nbsp;›</a>
+      <a href="#/docs">Read the docs&nbsp;›</a>
+      <a href="https://github.com/amlakbekaluachule/intellicode__hub/stargazers">Star on GitHub&nbsp;›</a>
+    </p>
+  </section>
+  </div>
+  <section class="stage page" id="page-ide" data-page="ide" hidden>
     <div class="window" id="window" aria-label="Intellicode Hub workbench">
 
       <div class="titlebar">
@@ -170,34 +199,138 @@
       Press <kbd>Ctrl</kbd>+<kbd>K</kbd> for the command palette, <kbd>Ctrl</kbd>+<kbd>`</kbd> for the terminal.</p>
   </section>
 
-  <section class="features" id="features">
-    <h2>Everything an editor should know<br />about your code.</h2>
-    <div class="feature-grid">
-      <article><h3>Live diagnostics</h3><p>Complexity, nesting, smells and security issues surface in Problems as you type — click any one to jump to the line.</p></article>
-      <article><h3>Call graph</h3><p>Functions and imports mapped as a graph, sized by complexity, coloured by risk. Click a node to open its definition.</p></article>
-      <article><h3>Health metrics</h3><p>Maintainability, simplicity and risk scores with what-if refactor simulation — see the payoff before you touch the code.</p></article>
-      <article><h3>Chat, in context</h3><p>Explain, refactor, complete and generate tests for the file — or just the selection — from the chat sidebar.</p></article>
-      <article><h3>Real backend, optional</h3><p>Point the workbench at a deployed Intellicode Hub API and AI actions call it live, with graceful local fallback.</p></article>
-      <article><h3>Scales horizontally</h3><p>Stateless JWT auth, pooled Postgres, tiered rate limits and a Render blueprint. The demo mirrors the production fallback logic.</p></article>
-    </div>
-  </section>
 
-  <section class="architecture" id="architecture">
-    <h2>Built like a product.<br />Documented like one, too.</h2>
-    <p>React + Vite frontend, Express API, PostgreSQL with an in-memory fallback for zero-setup
-      local runs, Google OAuth, and an AI provider abstraction. Read the
+  <div class="page site-page" id="page-problems" data-page="problems" hidden></div>
+
+  <div class="page site-page" id="page-problem" data-page="problem" hidden></div>
+
+  <div class="page site-page" id="page-docs" data-page="docs" hidden>
+    <p class="page-eyebrow">Documentation</p>
+    <h1 class="page-title">Getting started</h1>
+    <p class="page-lede">Intellicode Hub analyses complexity, call graphs and code smells live in a
+      faithful VS Code workbench. This page is the manual: what the demo is, how to run code and
+      problem tests, every keyboard shortcut that actually works, and how the product is built.</p>
+
+    <h2 class="docs-h">What this demo is</h2>
+    <p>This site is a <strong>browser-only demo</strong> of Intellicode Hub. The workbench, the
+      analysis engine, the code runner and the problem judge all run locally in your browser —
+      no code you type is sent anywhere. Accounts are a <strong>demo account store</strong>:
+      sign-up and sign-in keep credentials in this browser's local storage (obfuscated, never
+      transmitted) purely so preferences and profile behaviour can be tried end to end. Nothing
+      here is a production account system.</p>
+    <p>Optionally, the workbench can be pointed at a deployed Intellicode Hub API — see
+      “Connect a live backend” below. When a backend
+      is connected, AI actions call it live and fall back to the local engine if it is unreachable.</p>
+
+    <h2 class="docs-h">First steps</h2>
+    <ol class="docs-steps">
+      <li>Open the <a href="#/ide">workbench</a>. The Explorer (left) holds the demo workspace —
+        pick any file to edit it; diagnostics, the call graph and health scores update as you type.</li>
+      <li>Press <kbd>Ctrl</kbd>+<kbd>K</kbd> for the command palette, or
+        <kbd>Ctrl</kbd>+<kbd>`</kbd> for the terminal (try <code>help</code>, <code>analyze</code>,
+        <code>health</code>).</li>
+      <li>Browse the <a href="#/problems">problem library</a>, open a problem in the IDE, write
+        your solution, and judge it from the Run and Debug view.</li>
+      <li>Make it yours on the <a href="#/settings">Settings page</a> — theme, font size, tab
+        size, minimap, word wrap and line numbers apply to the editor immediately and persist
+        in this browser.</li>
+    </ol>
+
+    <h2 class="docs-h">Running code and problem tests</h2>
+    <p>Code execution in this demo happens through the problem judge, powered by a sandboxed
+      runner (<code>ICHRunner</code>) that executes your JavaScript in an isolated iframe with a
+      timeout — a throwing or hanging case cannot affect the others.</p>
+    <ol class="docs-steps">
+      <li>Go to <a href="#/problems">Problems</a> and choose a problem, then choose
+        <strong>Open in IDE</strong>. A file <code>problems/&lt;problem-id&gt;.js</code> is created
+        (or reopened, keeping your edits) with the starter code.</li>
+      <li>Write your solution in the editor.</li>
+      <li>Open the <strong>Run and Debug</strong> view in the activity bar and choose
+        <strong>Run Problem Tests</strong>. Every case runs against your current code.</li>
+      <li>Results appear in the Run view: per case, pass or fail. Visible cases also show the
+        expected and actual values; hidden cases report pass/fail only — their inputs and
+        expected values are never shown. A summary line is written to the Output panel.</li>
+    </ol>
+    <p>The Run view also offers <strong>Run Analysis</strong> (workspace-wide diagnostics) and a
+      simulated workspace test suite. The Intellicode view in the activity bar shows live health
+      metrics and the call graph for the active file.</p>
+
+    <h2 class="docs-h">Keyboard shortcuts</h2>
+    <p>Every shortcut implemented in the workbench today. On macOS, <kbd>Ctrl</kbd> below can
+      also be <kbd>Cmd</kbd> for the palette, save, sidebar, panel, find and settings shortcuts.</p>
+    <table class="docs-table">
+      <thead><tr><th>Shortcut</th><th>Action</th></tr></thead>
+      <tbody>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Command palette (commands and files)</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>Quick open — palette in file mode</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Save the active file</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>Toggle the primary side bar</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>J</kbd></td><td>Toggle the panel (Problems / Output / Terminal)</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>`</kbd></td><td>Open the terminal panel and focus it</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Find in the active file</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td>Open the Settings page</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>Close the active editor</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td>Split the editor</td></tr>
+        <tr><td><kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd></td><td>Format document</td></tr>
+        <tr><td><kbd>Tab</kbd> (in editor)</td><td>Insert spaces equal to the tab size setting</td></tr>
+        <tr><td><kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> (in Find)</td><td>Next / previous match</td></tr>
+        <tr><td><kbd>↑</kbd> / <kbd>↓</kbd> / <kbd>Enter</kbd> (in palette)</td><td>Move through / run the selected command</td></tr>
+        <tr><td><kbd>Enter</kbd> (in Chat)</td><td>Send the message (<kbd>Shift</kbd>+<kbd>Enter</kbd> for a newline)</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> (in Source Control message)</td><td>Commit the staged changes</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Close the palette, menus and Find bar</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="docs-h">Architecture</h2>
+    <p>The full product is a React + Vite frontend talking to an Express API backed by
+      PostgreSQL — with an in-memory fallback so local runs need zero setup — plus Google OAuth
+      and an AI provider abstraction. Stateless JWT auth, pooled Postgres and tiered rate limits
+      let the API scale horizontally; a Render blueprint ships with the repo. The
       <a href="https://github.com/amlakbekaluachule/intellicode__hub/blob/main/docs/SCALING.md">scaling notes</a>
-      or the <a href="https://github.com/amlakbekaluachule/intellicode__hub">source on GitHub</a>.</p>
-    <p class="arch-links">
-      <a href="#workbench">Open the workbench&nbsp;›</a>
-      <a href="https://github.com/amlakbekaluachule/intellicode__hub/stargazers">Star on GitHub&nbsp;›</a>
-    </p>
-  </section>
+      go deeper.</p>
+    <p>This static demo mirrors the same ideas in the browser:</p>
+    <ul class="docs-steps">
+      <li><strong>Analysis engine (LSP-lite).</strong> A hand-rolled analyser provides the
+        editor-intelligence features a language server normally would: live diagnostics with
+        stable rule codes, an outline of functions and classes, go-to-symbol and go-to-line from
+        the palette, workspace search, call-graph extraction, and complexity / maintainability /
+        risk scoring — recomputed on every edit.</li>
+      <li><strong>Sandboxed runner.</strong> Problem code executes in an isolated iframe sandbox
+        (<code>ICHRunner</code>) with per-case isolation and timeouts, so judging is real
+        execution, not pattern matching.</li>
+      <li><strong>Problem engine.</strong> Eight problems with 45 test cases ship with the demo;
+        each case is a call expression deep-compared against its expected value, exactly like the
+        backend problem engine's judging convention.</li>
+      <li><strong>Local-first state.</strong> Files, preferences, demo accounts and sessions live
+        in the browser; a connected backend is an enhancement, never a requirement.</li>
+    </ul>
+
+    <h2 class="docs-h" id="connect">Connect a live backend</h2>
+    <p>To use a deployed Intellicode Hub API instead of the local engine for AI actions:</p>
+    <ol class="docs-steps">
+      <li>Deploy the API from the repo's <code>render.yaml</code> (or run it locally) and copy
+        its base URL.</li>
+      <li>In the workbench, open the connect dialog — from the status bar's backend item, from
+        <strong>Settings → Connect backend…</strong> in the Manage menu, or with the palette
+        command <strong>Intellicode: Connect Backend…</strong>.</li>
+      <li>Paste the API base URL and, optionally, a JWT. The token is kept in memory only —
+        it is never written to local storage.</li>
+      <li>Choose <strong>Test connection</strong>. The workbench pings the API's
+        <code>/health</code> endpoint and reports its database and AI status. If the API is
+        unreachable, the local engine stays active as a fallback and nothing breaks.</li>
+    </ol>
+    <p>Prefer to explore first? Head to the <a href="#/ide">workbench</a> or the
+      <a href="#/problems">problem library</a>.</p>
+  </div>
+
+  <div class="page" id="page-settings" data-page="settings" hidden>
+    <div class="settings-host" id="settings-host"></div>
+  </div>
 </main>
 
 <footer class="sitefoot">
   <p>Intellicode Hub — a live demo. Analysis runs locally in your browser; connect a backend for full model responses.</p>
-  <p><a href="https://github.com/amlakbekaluachule/intellicode__hub">GitHub</a> · <a href="#top">Back to top</a></p>
+  <p><a href="https://github.com/amlakbekaluachule/intellicode__hub">GitHub</a> · <a href="#/">Back to top</a></p>
 </footer>
 
 <div class="palette-backdrop" id="palette-backdrop" hidden>
@@ -224,6 +357,8 @@
   </div>
 </div>
 
+<script src="problems-data.js"></script>
+<script src="runner.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
