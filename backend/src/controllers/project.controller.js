@@ -15,11 +15,37 @@ const wrap = (fn) => async (req, res, next) => {
   }
 };
 
+// A project's files are editor documents: an array of { name, content }
+// string pairs. Anything else (a bare string, an object map, entries
+// with numeric content) used to be stored verbatim and handed back to
+// every client that opened the project.
+const filesError = (files) => {
+  if (files === undefined) return null;
+  if (!Array.isArray(files)) return "files must be an array";
+  for (const file of files) {
+    if (!file || typeof file !== "object" || Array.isArray(file)) {
+      return "each file must be an object with name and content";
+    }
+    if (typeof file.name !== "string" || !file.name.trim()) {
+      return "each file needs a non-empty string name";
+    }
+    if (typeof file.content !== "string") {
+      return "each file needs string content";
+    }
+  }
+  return null;
+};
+
 export const createProject = wrap(async (req, res) => {
   const { name, description = "", files } = req.body ?? {};
-  if (!name?.trim()) {
+  if (typeof name !== "string" || !name.trim()) {
     return res.status(400).json({ error: "Project name is required" });
   }
+  if (typeof description !== "string") {
+    return res.status(400).json({ error: "description must be a string" });
+  }
+  const invalid = filesError(files);
+  if (invalid) return res.status(400).json({ error: invalid });
   const project = await createProjectRecord({
     name: name.trim(), description, files, ownerId: req.user.id,
   });
@@ -61,9 +87,8 @@ export const getProjectById = wrap(async (req, res) => {
 
 export const updateProject = wrap(async (req, res) => {
   const { name, description, files, published } = req.body ?? {};
-  if (files !== undefined && !Array.isArray(files)) {
-    return res.status(400).json({ error: "files must be an array" });
-  }
+  const invalid = filesError(files);
+  if (invalid) return res.status(400).json({ error: invalid });
   const project = await updateProjectRecord(req.params.id, req.user.id, {
     name, description, files, published,
   });
